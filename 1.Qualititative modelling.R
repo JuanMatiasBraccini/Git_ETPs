@@ -1,171 +1,544 @@
 # Script for modelling ETP interactions in TDGDLF ----------------------------------------------------------------
-#note: This is a classic ecosystem-to-socioeconomic management dilemma
-#      A mix of biological interactions and social factors (human safety) with unquantified components,
-#       hence use Loop Analysis (Signed Digraphs) and Fuzzy Cognitive Maps (FCMs).
-#     Fuzzy Cognitive Maps allow you to add relative weights (fuzzy values between -1 and 1) to represent your data-poor knowledge 
-#      Use 6 system variables: 
-#           ASL (Australian Sea Lions),
-#           WS (White Sharks),
-#           FISH (Shark Fishery Effort),
-#           HUM (Human Presence / Exposure)
-#           ATT (Shark Attacks, i.e., the inverse of human safety)
-#           OP (Other Prey, Whales, scalefish, etc.)
-#           DET non-lethal deterrents
+# https://share.google/aimode/WSfLXfET0HReVDosg
 
-# Fishery Direct Impacts:
-#   FISH ---> ASL: Negative due to incidental catch.
-#   FISH ---> WS: Negative due to target/incidental catch (~30/year).
-#   FISH ---> ATT: Negative because fishing effort removes sharks from areas where humans are, directly reducing attacks.
-# Shark-Prey Dynamics:
-#   ASL ---> WS: Positive via predation/energy transfer.
-#   OP ---> WS Positive: More whales/scalefish provide an influx of energy, increasing White Shark productivity
-#   WS ---> ASL: Negative  via predation mortality.
-#   WS ---> OP (-): White Sharks feed on and suppress these other prey species
-#   OP ---> OP (-): Added to represent natural carrying capacity limits.
-# Human & Attack Dynamics:
-#   WS ---> ATT: Positive because more sharks mean a higher probability of attacks.
-#   HUM ---> ATT: Positive  because more humans in the water increase exposure.
-# Self-Limitation (Diagonal Elements):
-#   We assume biological variables (ASL, WS) have self-limitation (-) due to carrying capacities or territoriality. 
-#   HUM and FISH can be modeled as externally controlled (0 or -) depending on management setup).
-# Press scenario
-#   To capture the real-world observation that whales and scalefish have increased recently, apply a positive "press" 
-#     or influx directly to the OP variable to see how it cascades
-# intriguing conflict built in:
-#   The Direct Pathway: Increasing FISH directly reduces ATT (fewer sharks locally ---> fewer attacks)
-#   The Indirect Pathway: Increasing FISH suppresses ASL, which in turn starves/reduces WS, which also reduces ATT
+#Overall interpretation of qualitative modelling community matrix:
+# As 1, 0 and -1 define the direct pairwise interactions between nodes before system-wide feedbacks are calculated,
+#  a value of 1 represents that an increase in [From] has a direct positive effect (i.e. directly increases) on [To].
+#  a value of 0 represents that an increase in [From] has a no direct effect (i.e. no direct causal link) on [To].
+#  a value of -1 represents that an increase in [From] has a direct negative effect (i.e. directly decreases) on [To].
+
 
 # Header-------------------------------------------------------------------------
 library(LoopAnalyst)
 library(FCMapper) #remotes::install_github("cran/FCMapper")
 library(DiagrammeR)
+library(readxl)
+library(tidyverse)
+library(QPress)   #devtools::install_github("SWotherspoon/QPress", build_vignettes = TRUE)
+#library(ggplot2)
+#library(dplyr)
+#library(tidyr)
+
+Usr="myb"
+handl_OneDrive=function(x)paste('C:/Users',Usr,'OneDrive - Department of Primary Industries and Regional Development/Matias',x,sep='/')
+
+# Data-------------------------------------------------------------------------
+Path=handl_OneDrive('Analyses/ETPs')
+my_matrix=readxl::read_excel(file.path(Path,'Quant_mod_Matrix.xlsx'),sheet='Matrix')|>
+  mutate(across(everything(), ~replace_na(.x, 0)))|>data.frame()
+rownames(my_matrix)=colnames(my_matrix)[-1]
+
+# Parameters ----------------------------------------------------
+hndl.out=file.path(Path,'Outputs')
+set.seed(42)
+N.sims <- 10000
+
+
+# QPress Analysis - Unvalidated-------------------------------------------------------------------------
+make_perturb <- function(node_dict, changes)
+{
+  v <- rep(0, length(node_dict))
+  names(v) <- node_dict
+  for (nm in names(changes))
+    {
+      matched <- grep(nm, node_dict, value = TRUE)
+      v[matched] <- changes[[nm]]
+    }
+  return(v)
+}
+summarize_impacts <- function(resp_mat, label)
+{
+  data.frame(
+    Scenario = label,
+    Variable = rownames(resp_mat),
+    Pct_Negative = round(rowMeans(resp_mat < -tol, na.rm = TRUE) * 100, 1),
+    Pct_Neutral  = round(rowMeans(abs(resp_mat) <= tol, na.rm = TRUE) * 100, 1),
+    Pct_Positive = round(rowMeans(resp_mat > tol, na.rm = TRUE) * 100, 1),
+    Median_Impact = round(apply(resp_mat, 1, median, na.rm = TRUE), 3)
+  )
+}
+fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
+{
+  #1. set up matrix
+  rownames(mat_from_to) <- vars
+  colnames(mat_from_to) <- vars
+  
+  #2. convert to QPress edge list (QPress expects To <- From, so transpose)
+  mat_to_from <- t(mat_from_to)
+  edges <- do.call(rbind, lapply(vars, function(to_node) {
+    do.call(rbind, lapply(vars, function(from_node) {
+      val <- mat_to_from[to_node, from_node]
+      if (!is.na(val) && val != 0) {
+        type <- ifelse(val > 0, "->", "-*")
+        data.frame(From = from_node, To = to_node, Type = type, stringsAsFactors = FALSE)
+      }
+    }))
+  }))
+  
+  #3. Parse model and run simulations
+  model_edges <- parse.digraph(paste(edges$From, edges$Type, edges$To))
+  model_edges <- enforce.limitation(model_edges)
+  sim <- system.simulate(n.sims, model_edges)
+  
+  #4. Calculate Press Impact from perturbation on 'Shark fisheries'
+  node_names <- node.labels(model_edges)
+  n_nodes <- length(node_names)
+  target_node <- grep("Shark", node_names, value = TRUE)
+  perturb <- c(-1)
+  names(perturb) <- target_node
+  png(filename = file.path(hndl.out,paste0("QPress/Impact.plot_Shark Fishery_",Name,".png")), width = 480, height = 480 )  
+  impact.barplot0(sim, perturb = perturb)     #orange, increase; blue, decrease
+  dev.off()
+  
+  impact_fn <- press.impact(model_edges, perturb = perturb)
+  
+  #reconstruct exact W matrix using sim$edges (should be identical to impact.barplot0)
+  # note: Each row of sim$w holds edge weights corresponding to rows of sim$edges
+  edge_from <- as.integer(sim$edges$From)
+  edge_to   <- as.integer(sim$edges$To)
+  responses <- apply(sim$w, 1, function(w_row) {
+    W_mat <- matrix(0, nrow = n_nodes, ncol = n_nodes)
+    W_mat[cbind(edge_to, edge_from)] <- w_row
+    impact_fn(W_mat)
+  })
+  rownames(responses) <- node_names
+  
+  #5. Unvalidated Table [nodes x simulations]
+  summary_table <- data.frame(Variable = node_names,
+                              Pct_Negative = round(rowMeans(responses < -tol, na.rm = TRUE) * 100, 1),
+                              Pct_Neutral  = round(rowMeans(abs(responses) <= tol, na.rm = TRUE) * 100, 1),
+                              Pct_Positive = round(rowMeans(responses > tol, na.rm = TRUE) * 100, 1),
+                              Median_Impact = round(apply(responses, 1, median, na.rm = TRUE), 3))
+  summary_table_unvalid=summary_table
+  plot_df <- summary_table %>%
+              filter(Variable != target_node) %>%
+              select(Variable, Pct_Negative, Pct_Neutral, Pct_Positive) %>%
+              pivot_longer(cols = starts_with("Pct_"), names_to = "Outcome", values_to = "Percentage") %>%
+              mutate(
+                Outcome = factor(Outcome, 
+                                 levels = c("Pct_Negative", "Pct_Neutral", "Pct_Positive"),
+                                 labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
+                Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage))
+  
+  p_unvalid=ggplot(plot_df, aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")), 
+                      y = Plot_Pct, fill = Outcome)) +
+            geom_col(width = 0.7, color = "white") +
+            geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
+            coord_flip() +
+            scale_fill_manual(values = c("Decline (-)" = "#d95f02", 
+                                         "No Change (0)" = "#bdbdbd", 
+                                         "Increase (+)" = "#1b9e77")) +
+            scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100)) +
+            labs(title = stringr::str_wrap(TITL, width = 55),
+                 subtitle = paste0("Based on ", ncol(responses), " stable community matrices in QPress"),
+                 x = NULL,
+                 y = "Percentage of Stable Simulations",
+                fill = "Net Direction of Change") +
+            theme_minimal(base_size = 12) +
+            theme(legend.position = "top")
+  
+  #6. Validated Table [nodes x simulations]
+  #note: use validation relues to reject non-sensical relations 
+  node_names <- node.labels(model_edges)
+  n_nodes <- length(node_names)
+  
+  # 6.1. Create QPress impact functions for Validation Tests & Management Scenario
+  fn_val_shark  <- press.impact(model_edges, perturb = make_perturb(node_names, list("White.shark" = 1)))
+  fn_val_deter  <- press.impact(model_edges, perturb = make_perturb(node_names, list("Deterrents" = 1)))
+  fn_val_fish   <- press.impact(model_edges, perturb = make_perturb(node_names, list("Shark" = 1)))
+  fn_closure    <- press.impact(model_edges, perturb = make_perturb(node_names, list("Shark" = -1)))
+  
+  # 6.2 Exact node names for indexing results
+  nm_attacks     <- grep("Attacks", node_names, value = TRUE)
+  nm_asl         <- grep("ASL", node_names, value = TRUE)
+  nm_depredation <- grep("Depredation", node_names, value = TRUE)
+  nm_othersharks <- grep("Other.sharks", node_names, value = TRUE)
+  nm_fishery     <- grep("Shark.fisheries", node_names, value = TRUE)
+  
+  # 6.3. Evaluate every simulation for validation criteria and fishery closure impact
+  #note: only application if components of validation rules present in matrix
+  valid_flags <- logical(nrow(sim$w))
+  all_responses <- matrix(NA, nrow = n_nodes, ncol = nrow(sim$w))
+  rownames(all_responses) <- node_names
+  
+  # 6.4 Subset to validated matrices
+  valid_responses <- all_responses[, valid_flags, drop = FALSE]
+  
+  # 6.5 Extract valid sims
+  idx_attacks     <- grep("Attacks", node_names)
+  idx_asl         <- grep("ASL", node_names)
+  idx_depredation <- grep("Depredation", node_names)
+  idx_othersharks <- grep("Other.sharks", node_names)
+  idx_fishery     <- grep("Shark.fisheries", node_names)
+  if(length(idx_attacks)>0 && length(idx_othersharks)>0 && length(idx_depredation)>0)
+  {
+    edge_from <- as.integer(sim$edges$From)
+    edge_to   <- as.integer(sim$edges$To)
+    r1_pass <- logical(nrow(sim$w))
+    r2_pass <- logical(nrow(sim$w))
+    r3_pass <- logical(nrow(sim$w))
+    all_responses <- matrix(NA, nrow = n_nodes, ncol = nrow(sim$w))
+    rownames(all_responses) <- node_names
+    for (i in seq_len(nrow(sim$w)))
+    {
+      W_mat <- matrix(0, nrow = n_nodes, ncol = n_nodes)
+      W_mat[cbind(edge_to, edge_from)] <- sim$w[i, ]
+      
+      # Run validation perturbations (returns unnamed numeric vector in node_names order)
+      res_shark <- fn_val_shark(W_mat)
+      res_deter <- fn_val_deter(W_mat)
+      res_fish  <- fn_val_fish(W_mat)
+      
+      # Check each rule using integer indices
+      r1_pass[i] <- (res_shark[idx_attacks] > tol) && (res_shark[idx_asl] < -tol)
+      r2_pass[i] <- (res_deter[idx_attacks] < -tol) && (res_deter[idx_depredation] < -tol)
+      r3_pass[i] <- (res_fish[idx_othersharks] < -tol)
+      
+      # Management scenario: Shark Fishery Closure (-1)
+      all_responses[, i] <- fn_closure(W_mat)
+    }
+    valid_flags <- r1_pass & r2_pass & r3_pass
+    cat(sprintf("Rule 1 (White shark -> +Attacks, -ASL):        %.1f%% passed\n", mean(r1_pass) * 100))
+    cat(sprintf("Rule 2 (Deterrents -> -Attacks, -Depredation):  %.1f%% passed\n", mean(r2_pass) * 100))
+    cat(sprintf("Rule 3 (Shark fishery -> -Other sharks):        %.1f%% passed\n", mean(r3_pass) * 100))
+    cat(sprintf("ALL RULES COMBINED: %d of %d passed (%.1f%%)\n",
+                sum(valid_flags), length(valid_flags), mean(valid_flags) * 100))
+    
+    valid_responses <- all_responses[, valid_flags, drop = FALSE]
+    
+    # 6.6 Summarize valid responses into comparison table
+    tbl_unfiltered <- summarize_impacts(all_responses, paste0("All Stable (n = ", ncol(all_responses), ")"))
+    tbl_validated  <- summarize_impacts(valid_responses, paste0("Empirically Validated (n = ", ncol(valid_responses), ")"))
+    
+    
+    #7. Compare unfiltered and validated
+    plot_df <- bind_rows(tbl_unfiltered, tbl_validated) %>%
+      filter(Variable != node_names[idx_fishery]) %>%
+      select(Scenario, Variable, Pct_Negative, Pct_Neutral, Pct_Positive) %>%
+      pivot_longer(cols = starts_with("Pct_"), names_to = "Outcome", values_to = "Percentage") %>%
+      mutate(Outcome = factor(Outcome,
+                         levels = c("Pct_Negative", "Pct_Neutral", "Pct_Positive"),
+                         labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
+             Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage))
+    
+    p_unval_vs_val=ggplot(plot_df, aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")),
+                                       y = Plot_Pct, fill = Outcome)) +
+      geom_col(width = 0.7, color = "white") +
+      geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
+      coord_flip() +
+      facet_wrap(~ Scenario) +
+      scale_fill_manual(values = c("Decline (-)" = "#d95f02",
+                                   "No Change (0)" = "#bdbdbd",
+                                   "Increase (+)" = "#1b9e77")) +
+      scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100)) +
+      labs(title = stringr::str_wrap(TITL, width = 55),
+           subtitle = "Retaining only matrices that satisfy validation rules",
+           x = NULL,
+           y = "Percentage of Simulations",
+           fill = "Net Direction of Change") +
+      theme_minimal(base_size = 12) +
+      theme(legend.position = "top",
+            strip.text = element_text(face = "bold", size = 11))
+    
+    #8. Validated only
+    plot_df <- tbl_validated%>%
+      filter(Variable != node_names[idx_fishery]) %>%
+      select(Scenario, Variable, Pct_Negative, Pct_Neutral, Pct_Positive) %>%
+      pivot_longer(cols = starts_with("Pct_"), names_to = "Outcome", values_to = "Percentage") %>%
+      mutate(
+        Outcome = factor(Outcome,
+                         levels = c("Pct_Negative", "Pct_Neutral", "Pct_Positive"),
+                         labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
+        Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage))
+    
+    p_val=ggplot(plot_df, aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")),
+                              y = Plot_Pct, fill = Outcome)) +
+      geom_col(width = 0.7, color = "white") +
+      geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
+      coord_flip() +
+      facet_wrap(~ Scenario) +
+      scale_fill_manual(values = c("Decline (-)" = "#d95f02",
+                                   "No Change (0)" = "#bdbdbd",
+                                   "Increase (+)" = "#1b9e77")) +
+      scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100)) +
+      labs(title = stringr::str_wrap(TITL, width = 55),
+           subtitle = "Retaining only matrices that satisfy validation rules",
+           x = NULL,
+           y = "Percentage of Simulations",
+           fill = "Net Direction of Change") +
+      theme_minimal(base_size = 12) +
+      theme(legend.position = "top",
+            strip.text = element_text(face = "bold", size = 11))
+    
+    #9. Sensitivity analysis: ID interaction leading to ASL recovery 
+    # 9.1. Extract ASL outcomes under Close Shark Fishery scenario for validated matrices
+    asl_closure_resp <- valid_responses[idx_asl, ]
+    asl_outcome <- ifelse(asl_closure_resp > tol, "Recovery (+)", "Decline (-)")
+    table(asl_outcome)
+    
+    # 9.2. Build readable edge labels from sim$edges (e.g., "White.shark -> ASL")
+    edge_labels <- paste0(node_names[as.integer(sim$edges$From)],
+                   ifelse(sim$edges$Type == "P", " -> ", " -* "),
+                   node_names[as.integer(sim$edges$To)])
+    
+    # Convert valid_w to interaction magnitudes (absolute link strengths)
+    valid_w <- sim$w[valid_flags, , drop = FALSE]
+    w_mag <- as.data.frame(abs(valid_w))
+    colnames(w_mag) <- edge_labels
+    w_mag$ASL_Recovery <- as.integer(asl_closure_resp > tol)
+    
+    # 9.3. Fit standardized logistic regression to rank all interaction weights driving ASL recovery
+    # Standardizing predictors makes effect sizes directly comparable across all links
+    w_scaled <- as.data.frame(scale(w_mag[, edge_labels]))
+    w_scaled$ASL_Recovery <- w_mag$ASL_Recovery
+    glm_fit <- glm(ASL_Recovery ~ ., data = w_scaled, family = binomial())
+    coef_summary <- as.data.frame(summary(glm_fit)$coefficients)[-1, ] # Drop intercept
+    coef_summary$Edge <- rownames(coef_summary)
+    colnames(coef_summary) <- c("LogOdds_Std", "SE", "z_value", "p_value", "Edge")
+    
+    # Rank top drivers by absolute z-value
+    top_drivers <- coef_summary %>%
+      arrange(desc(abs(z_value))) %>%
+      mutate(Direction = ifelse(LogOdds_Std > 0, "Promotes ASL Recovery (+)", "Drives ASL Decline (-)"),
+             Significant = ifelse(p_value < Sig.value, paste("p <",Sig.value), "NS"),
+             Edge=gsub("`", "", Edge))
+    
+    # 4. Plot A: Tornado Plot of Top 12 Interaction Weights Driving ASL Outcome
+    p_tornado=ggplot(top_drivers%>%filter(p_value < Sig.value), aes(x = reorder(Edge, abs(z_value)), y = z_value, fill = Direction)) +
+        geom_col(width = 0.7) +
+        geom_hline(yintercept = c(-1.96, 1.96), linetype = "dashed", color = "grey40") +
+        geom_hline(yintercept = 0, color = "black") +
+        coord_flip() +
+        scale_fill_manual(values = c("Drives ASL Decline (-)" = "#d95f02",
+                                     "Promotes ASL Recovery (+)" = "#1b9e77")) +
+        labs(title = stringr::str_wrap("Key Interaction Weights Determining ASL Outcome Under Fishery Closure", width = 55),
+              subtitle = paste("z-scores across",ncol(valid_responses),"validated matrices (dashed= Sig. diff)"),
+              x = "Network Interaction Link",
+              y = "Standardized Effect on ASL Recovery Probability (z-score)",
+              fill = NULL) +
+        theme_minimal(base_size = 11) +
+        theme(legend.position = "top")
+    
+
+    return(list(summary_table_unvalid=summary_table_unvalid,
+                tbl_validated=tbl_validated,
+                p_unvalid=p_unvalid,
+                p_unval_vs_val=p_unval_vs_val,
+                p_val=p_val,
+                ASL.recovery_p_tornado=p_tornado,
+                ASL.recovery_top_drivers=top_drivers[, c("Edge", "LogOdds_Std", "z_value", "p_value", "Direction")]))
+    
+  }else
+  {
+    return(list(summary_table_unvalid=summary_table_unvalid,
+                p_unvalid=p_unvalid)) 
+  }
+}
+
+Base.mat=c("ASL","White.shark","Shark.fisheries","Attacks","Demersals","Depredation","Other.sharks","Deterrents","Rec.fishers")
+A.W.SF=c("ASL","White.shark","Shark.fisheries")
+Full=c("ASL","White.shark","Shark.fisheries","Humans","Attacks","Demersals","Depredation","Other.sharks","Other.mammals","Deterrents","Rec.fishers")
+
+Matrix.scens=data.frame(Scenario=c('S1', 'S2', 'S3', 'S4'),
+                        Name=c('Base', 'ASL.Fishery.whites.only', 'With.humans.other.mammals', 'Base_0.ASL.to.Fishery'),
+                        keep.vars=c(paste(Base.mat,collapse='_'), paste(A.W.SF,collapse='_'), paste(Full,collapse='_'), paste(Base.mat,collapse='_')),
+                        Change.magnitude=c(NA, NA, NA, 0),
+                        Change.from=c(NA, NA, NA, c('ASL')),
+                        Change.to=c(NA, NA, NA, c('Shark.fisheries')))
+store=vector('list',nrow(Matrix.scens))
+names(store)=Matrix.scens$Name
+for(s in 1:length(store))
+{
+  Nm=paste(c(Matrix.scens$Scenario[s],Matrix.scens$Name[s]),collapse='_')
+  print(paste('-------Running ----- ',Nm))
+  
+  #run function over matrix scenario
+  my_mat=as.matrix(my_matrix[, -1])
+  keepV=str_split_1(Matrix.scens$keep.vars[s], "_")
+  my_mat=my_mat[match(keepV,rownames(my_mat)),match(keepV,colnames(my_mat))]
+  if(!is.na(Matrix.scens$Change.magnitude[s]))
+  {
+    id.from=match(str_split_1(Matrix.scens$Change.from[s], "_"),rownames(my_mat))
+    id.to=match(str_split_1(Matrix.scens$Change.to[s], "_"),colnames(my_mat))
+    my_mat[id.from,id.to]=Matrix.scens$Change.magnitude[s]  
+  }
+
+  store[[s]]=fun.Q_press(vars = colnames(my_mat),
+                         mat_from_to = my_mat,
+                         n.sims=N.sims,
+                         Name=Nm,
+                         tol= 1e-5,
+                         TITL= "Projected Ecosystem & Socio-Economic Response to Shark Fishery Closure")
+  
+  #export scenario outputs
+  write.csv(store[[s]]$summary_table_unvalid,
+            file.path(hndl.out,paste0("QPress/Summary_table_unvalid_",Nm,".csv")),
+            row.names = F)
+  
+  if(!'p_unval_vs_val'%in%names(store[[s]]))
+  {
+    store[[s]]$p_unvalid
+    ggsave(file.path(hndl.out,paste0("QPress/Unvalidated_",Nm,".tiff")),width = 7,height = 7,compression = "lzw")
+  }
+  if('p_unval_vs_val'%in%names(store[[s]]))
+  {
+    print(store[[s]]$p_unval_vs_val)
+    ggsave(file.path(hndl.out,paste0("QPress/Unvalidated_vs_Validated_",Nm,".tiff")),width = 8,height = 7,compression = "lzw")
+    
+    print(store[[s]]$p_val)
+    ggsave(file.path(hndl.out,paste0("QPress/Validated_",Nm,".tiff")),width = 7,height = 7,compression = "lzw")
+    write.csv(store[[s]]$tbl_validated,
+              file.path(hndl.out,paste0("QPress/Summary_table_Valid_",Nm,".csv")),
+              row.names = F)
+    
+    print(store[[s]]$ASL.recovery_p_tornado)
+    ggsave(file.path(hndl.out,paste0("QPress/Validated_",Nm,"_ASL.recovery.tiff")),width = 7,height = 7,compression = "lzw")
+    write.csv(store[[s]]$ASL.recovery_top_drivers,
+              file.path(hndl.out,paste0("QPress/ASL.recovery_top_drivers_",Nm,".csv")),
+              row.names = F)
+  }
+}
+
+
+
+
+# QPress Analysis - Management options -------------------------------------------------------------------------
+do.this=FALSE
+if(do.this)
+{
+  # compare three distinct policy scenarios side-by-side:
+  # 1. Close Shark Fishery Only (Shark.fisheries = -1)
+  # 2. Close Fishery + Boost Deterrents (Shark.fisheries = -1, Deterrents = +1)
+  # 3. Status Quo Fishery + Boost Deterrents (Deterrents = +1)
+  # Extract the 2,223 validated parameter sets
+  valid_w <- sim$w[valid_flags, , drop = FALSE]
+  
+  # Define the three policy perturbation functions
+  fn_scen1 <- press.impact(model_edges, perturb = make_perturb(node_names, list("Shark" = -1)))
+  fn_scen2 <- press.impact(model_edges, perturb = make_perturb(node_names, list("Shark" = -1, "Deterrents" = 1)))
+  fn_scen3 <- press.impact(model_edges, perturb = make_perturb(node_names, list("Deterrents" = 1)))
+  
+  run_scenario <- function(fn, label) {
+    resp <- matrix(NA, nrow = n_nodes, ncol = nrow(valid_w))
+    rownames(resp) <- node_names
+    for (i in seq_len(nrow(valid_w))) {
+      W_mat <- matrix(0, nrow = n_nodes, ncol = n_nodes)
+      W_mat[cbind(edge_to, edge_from)] <- valid_w[i, ]
+      resp[, i] <- fn(W_mat)
+    }
+    summarize_impacts(resp, label)
+  }
+  
+  # Run all three scenarios on validated matrices
+  scen_df <- bind_rows(
+    run_scenario(fn_scen1, "1. Close Shark Fishery"),
+    run_scenario(fn_scen2, "2. Close Fishery + Deterrents"),
+    run_scenario(fn_scen3, "3. Deterrents Only (Status Quo)")
+  )
+  
+  # Print comparison table for key management endpoints (ASL, Attacks, Depredation, White.shark)
+  scen_df %>%
+    filter(Variable %in% c("ASL", "Attacks", "Depredation", "White.shark", "Rec.fishers")) %>%
+    arrange(Variable, Scenario) %>%
+    print(row.names = FALSE)
+  
+  # Plot multi-scenario comparison
+  plot_scen <- scen_df %>%
+    filter(Variable != node_names[idx_fishery]) %>%
+    select(Scenario, Variable, Pct_Negative, Pct_Neutral, Pct_Positive) %>%
+    pivot_longer(cols = starts_with("Pct_"), names_to = "Outcome", values_to = "Percentage") %>%
+    mutate(
+      Outcome = factor(Outcome,
+                       levels = c("Pct_Negative", "Pct_Neutral", "Pct_Positive"),
+                       labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
+      Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage)
+    )
+  
+  ggplot(plot_scen, aes(x = Variable, y = Plot_Pct, fill = Outcome)) +
+    geom_col(width = 0.7, color = "white") +
+    geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
+    coord_flip() +
+    facet_wrap(~ Scenario) +
+    scale_fill_manual(values = c("Decline (-)" = "#d95f02",
+                                 "No Change (0)" = "#bdbdbd",
+                                 "Increase (+)" = "#1b9e77")) +
+    scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100)) +
+    labs(
+      title = "Management Scenario Comparison Across Empirically Validated Models",
+      subtitle = paste0("Evaluated across n = ", nrow(valid_w), " validated community matrices"),
+      x = NULL,
+      y = "Percentage of Validated Simulations",
+      fill = "Net Direction of Change"
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(legend.position = "top",
+          strip.text = element_text(face = "bold", size = 10))
+  
+  pub_table <- scen_df %>%
+    filter(Variable != node_names[idx_fishery]) %>%
+    mutate(
+      Variable = gsub("\\.", " ", Variable),
+      Decline_Pct  = sprintf("%.1f%%", Pct_Negative),
+      Neutral_Pct  = sprintf("%.1f%%", Pct_Neutral),
+      Increase_Pct = sprintf("%.1f%%", Pct_Positive),
+      Median_Score = sprintf("%.3f", Median_Impact)
+    ) %>%
+    select(
+      Scenario,
+      Variable,
+      `Decline (-)` = Decline_Pct,
+      `No Change (0)` = Neutral_Pct,
+      `Increase (+)` = Increase_Pct,
+      `Median Impact` = Median_Score
+    )
+  
+  # 2. Export to CSV
+  write.csv(pub_table, file.path(hndl.out,"QPress/Scenario_Summary.csv"), row.names = FALSE)  
+  
+  
+  # 3. Export clean LaTeX table (booktabs format)
+  tex_lines <- c(
+    "\\begin{table}[htbp]",
+    "\\centering",
+    "\\caption{Probabilistic ecosystem and socio-economic outcomes across management scenarios ($n = 2,223$ empirically validated QPress matrices).}",
+    "\\label{tab:qpress_scenarios}",
+    "\\begin{tabular}{llrrrr}",
+    "\\toprule",
+    "Scenario & Variable & Decline (-) & No Change (0) & Increase (+) & Median Impact \\\\",
+    "\\midrule"
+  )
+  
+  current_scen <- ""
+  for (r in seq_len(nrow(pub_table))) {
+    scen_label <- ifelse(pub_table$Scenario[r] == current_scen, "", pub_table$Scenario[r])
+    if (pub_table$Scenario[r] != current_scen && r > 1) {
+      tex_lines <- c(tex_lines, "\\midrule")
+    }
+    current_scen <- pub_table$Scenario[r]
+    
+    # Escape % signs for LaTeX
+    row_str <- sprintf(
+      "%s & %s & %s & %s & %s & %s \\\\",
+      scen_label,
+      pub_table$Variable[r],
+      gsub("%", "\\\\%", pub_table$`Decline (-)`[r]),
+      gsub("%", "\\\\%", pub_table$`No Change (0)`[r]),
+      gsub("%", "\\\\%", pub_table$`Increase (+)`[r]),
+      pub_table$`Median Impact`[r]
+    )
+    tex_lines <- c(tex_lines, row_str)
+  }
+  
+  tex_lines <- c(
+    tex_lines,
+    "\\bottomrule",
+    "\\end{tabular}",
+    "\\end{table}"
+  )
+  
+  writeLines(tex_lines, file.path(hndl.out,"QPress/Scenario_Summary.tex"))   
+  
+}
 
 # Loop Analysis-------------------------------------------------------------------------
-
-#1. Community matrix
-Prop.ASL.in.WS.diet=0.3   
-labels <- c("ASL", "WS", "FISH", "HUM", "ATT", "OP","DET")
-CM <- matrix(c(
-            #  ASL    WS  FISH   HUM   ATT    OP   DET
-            -1,    1,    0,    0,    0,    0,    0,  # ASL row: self-limiting (-), feeds WS (+)
-            -Prop.ASL.in.WS.diet,   -1,    0,    0,    1,   -(1-Prop.ASL.in.WS.diet),    0,  # WS row: eats ASL (-), self-limiting (-), attacks hum (+), eats OP (-)
-            -1,   -1,   -1,    0,   -1,    -1,    0,  # FISH row: bycatch ASL and WS (-), catches OP (-), deters attacks (-), Fish self-limiting due to management regulations (-1)
-            0,    0,    0,   -1,    1,    0,    0,  # HUM row: increases exposure/attacks (+), HUM self-limiting (-1)
-            0,    0,    0,    0,   -1,    0,    0,  # ATT row: self-limiting feedback (-)
-            0,    1,    0,    0,    0,   -1,    0,  # OP row: feeds WS (+), self-limiting (-)
-            0,    0,    0,    0,    0,    0,   -1   # DET row: non-lethal deterrents (Off), self-limiting due to budget constraints (-)
-          ),
-          nrow = length(labels), byrow = TRUE, dimnames = list(labels, labels))
-
-#check weighted predictions to see if all paths can be resolved
-weighted.predictions(CM)  #any '?'
-
-#2. List of alternative state of nature    #missing: try alternative states, e.g ASL positive effect on HUM
-Scenario.description=data.frame(Scenario=c('S1','S2','S3', 'S4'),
-                                Description=c('base case',
-                                              'weakened FISH-->ASL to deal with NA',
-                                              'fishery closure protecting ASL',
-                                              'use of non-lethal shark deterrents'))
-Scenarios=list(CM, CM, CM, CM)   
-names(Scenarios)=Scenario.description$Scenario
-Scenarios$S2[match('FISH',rownames(Scenarios$S2)), match('ASL',colnames(Scenarios$S2))]=-0.1
-Scenarios$S3[match('FISH',rownames(Scenarios$S3)), match('ASL',colnames(Scenarios$S3))]=0
-Scenarios$S4[match('DET',rownames(Scenarios$S4)), match('ATT',colnames(Scenarios$S4))]=-1
-
-
-#3. Compute the Adjoint Matrix to see raw magnitudes
-#note: rows are the causes and columns are the effects (ie ecosystem results)
-Adjoint_Results <- lapply(Scenarios, function(x) make.adjoint(x))
-
-#4. Compute net Community Effect Matrix
-#note: rows are the causes and columns are the effects (ie ecosystem results)
-CME_Results <- lapply(Scenarios, function(x) t(make.cem(x)))
-
-#Interpretation of S1 (Adjoint_Results/CME_Results)
-# The OP row tracks what happens when alternative prey like whales and scalefish increase in the region
-# • OP ---> WS (1 / 1): White sharks increase. The abundance of alternative prey acts as a major food subsidy that directly boosts the predator population.
-# • OP ---> ASL (-1 / -1): Australian Sea Lions decrease. This explicitly verifies your apparent competition hypothesis. The boom in whales/scalefish expands the shark population, which cascadingly inflicts higher predation mortality on sea lions.
-# • OP ---> ATT (1 / 1): Shark attacks increase. Because other prey supports a larger baseline population of white sharks, the net risk to human safety rises.
-
-# The FISH row tracks the impact of increasing commercial shark fishing effort
-# • FISH ---> WS (-2 / -1): White sharks reliably decrease. The raw pathway count of -2 highlights a strong direct and indirect depletion effect.
-# • FISH ---> ATT (-5 / -1): Shark attacks drop drastically. A value of -5 indicates a highly effective reduction, driven by the direct removal of sharks coupled with the indirect effect of drawing down their sea lion prey base.
-# • FISH ---> OP (2 / 1): Other prey species increase. Suppressing the top predator (sharks) releases whales and scalefish from predator control.
-# • FISH ---> ASL (-1 / NA): This is your system's critical structural conflict. While the raw adjoint shows a net pathway value of -1, make.cem flags it as NA (ambiguous). This alerts you that two forces are in a dead heat: the direct negative effect of fishery bycatch vs. the indirect positive effect of sharks being removed. The structure alone cannot predict if sea lions will go up or down.
-
-# The HUM row tracks the social footprint of more people utilizing the marine environment
-# • HUM ---> ATT (3 / 1): Shark attacks reliably increase due to higher encounter probabilities.
-# • HUM ---> All Others (0 / 0): Humans behave as a pure "sink". In this model structure, human presence does not possess a feedback loop that alters the biological dynamics of sharks, sea lions, or fish.
-
-# The ASL row models what happens if you directly protect or boost sea lions (e.g., via colony-specific management)
-# • ASL ---> WS (1 / -1 conflict): The raw adjoint pathways total 1, but make.cem evaluates the net sign as -1. This flip indicates complex, self-damping feedback loops between sharks and sea lions that can cause non-intuitive population shifts when sea lions are directly manipulated.
-# • ASL ---> OP (-1 / -1): An increase in sea lions eventually results in a decrease in other prey. This happens because more sea lions support a larger shark population, which then exerts heavier predator pressure on whales and scalefish.
-
-# Interpret the 'CME_Results' as 'A direct increase in row X yields a net positive/negative/nill effect on column Y
-
-#Resolving the NA in CME_results
-# In qualitative modeling, an NA occurs because there is a perfect structural tie between opposing pathways.
-# The direct path Fish --> ASL says more Fishing = less ASL (direct bycatch) but the indirect path says 
-#      more Fishing = more ASL thru less WS.
-# Because both a negative path and a positive path occur simultaneously without any numerical magnitudes
-#        to break the tie, the system experiences competing feedback pathways
-        
-#Resolving the NA in CME_results
-#   make.wfm() calculates the ratio of positive to negative, pathways for every interaction. This allows you to evaluate  
-#    how heavily weighted or  easily tipped an ambiguous relationship is
-  
-WFM_Results <- lapply(Scenarios, function(x) t(make.wfm(x)))
-#A value of 0.3 mathematically in this system) tells you that the system is heavily conflicted, but it is not a perfect 50/50 tie
-# The Pathway Ratio: In your system, there are a total of 3 active mathematical pathways connecting a press on the fishery down to the sea lion population
-# The Conflict: 2 of those pathways are pulling in one direction, while 1 pathway is pulling in the opposite direction
-# Net Outcome: When you subtract them (\(2 - 1 = 1\)), you are left with a net pathway of 1 unit. The weighted feedback formula divides that net result by the total number of pathways: 1/3
-# any interaction that contains any level of opposing feedback (where the total pathways exceed the net absolute pathways) is automatically filtered out and flagged as NA
-# For other interactions, A weighted feedback value of 1 is the cleanest possible result in qualitative modelling. It means there is zero ambiguity or structural conflict for those interactions
-
-#missing, display and sort out the NA for FISH on ASL
-
-# Fuzzy Cognitive Maps-------------------------------------------------------------------------
-#missing: develop properly
-labels_6 <- c("ASL", "WS", "FISH", "HUM", "ATT", "OP")
-
-# Create a fuzzy cognitive matrix with fractional weights
-fcm_matrix <- matrix(c(
-  #  ASL    WS  FISH   HUM   ATT    OP
-  -0.5,  0.6,  0.0,  0.0,  0.0,  0.0,  # ASL row
-  -0.6, -0.4,  0.0,  0.0,  0.8, -0.5,  # WS row
-  -0.7, -0.4, -0.9,  0.0, -0.3,  0.0,  # FISH row (Strong direct bycatch of ASL: -0.7)
-  0.0,  0.0,  0.0, -0.5,  0.7,  0.0,  # HUM row
-  0.0,  0.0,  0.0,  0.0, -0.6,  0.0,  # ATT row
-  0.0,  0.5,  0.0,  0.0,  0.0, -0.4   # OP row
-), nrow = 6, byrow = TRUE, dimnames = list(labels_6, labels_6))
-
-# Validation step: Ensures matrix is square and bounded between -1 and 1
-check.matrix(fcm_matrix)
-
-
-# Plot the network map
-# concept.sizes accepts a vector of 6 numbers determining the circle sizes
-graph.fcm(fcm_matrix, concept.names = labels_6, concept.sizes = rep(0.5, 6))
-
-# Generate the baseline state
-baseline <- nochanges.scenario(fcm_matrix, iter = 25, concept.names = labels_6)
-
-# View the final equilibrium vector
-print(baseline)
-
-# Run "What-If" Interventions (Scenarios)
-#Let’s simulate an intervention where FISH is heavily increased/incentivised (clamped at a maximum value of 1) 
-# to observe whether the direct bycatch path (-0.7) or the indirect predator-relief path wins out on ASL
-
-# Run a policy scenario holding FISH constant at 1.0
-fish_boost_scenario <- changes.scenario(
-  fcm_matrix, 
-  concept.names = labels_6, 
-  iter = 25, 
-  set.concepts = c("FISH"), 
-  set.values = c(1.0)
-)
-
-# Compare the baseline and intervention scenarios side-by-side
-comparison <- comp.scenarios(baseline, fish_boost_scenario)
-print(comparison)
+#way too simplistic, cannot handle high level of interactions, yields unresolved relations (NAs)
