@@ -17,13 +17,13 @@ vars_9x9 <- c("ASL", "White.shark", "Shark.fisheries", "Attacks",
 base_mat_9x9 <- matrix(
   c(-1,  1, -1,  0, -1,  0,  0,  0,  0,
     -1, -1,  0,  1, -1,  0, -1,  0,  0,
-    -1, -1, -1,  0, -1,  0, -1,  0, -1,
+    -1, -1, -1,  0, -1,  0, -1,  0, 0,
     0,  0,  0, -1,  0,  0,  0,  1,  0,
     1,  1,  1,  0, -1, -1,  1,  0,  1,
     0,  0,  0,  0,  0, -1,  0,  1, -1,
     0,  1,  1,  0, -1,  1, -1,  0,  0,
     0,  0,  0, -1,  0, -1,  0, -1,  0,
-    0,  0, -1,  0, -1,  0,  0,  0, -1),
+    0,  0, 0,  0, -1,  0,  0,  0, -1),
   nrow = 9, byrow = TRUE,
   dimnames = list(vars_9x9, vars_9x9)
 )
@@ -544,4 +544,4 @@ shinyApp(ui = ui, server = server)
 
 ### How to Share This With Stakeholders
 # Option A (Free Cloud Hosting via shinyapps.io):** Create a free account at [shinyapps.io](https://www.shinyapps.io/), install `rsconnect` in RStudio, and click the blue **Publish** button at the top-right of your `app.R` editor to generate a shareable public URL.
-# Option B (Local / GitHub Run):** Stakeholders with R installed can launch it directly with a single line: `shiny::runGitHub("your-repo", "your-username")`.
+# shiny::runGitHub("Git_ETPs", "JuanMatiasBraccini")   #Option B (Local / GitHub Run):** Stakeholders with R installed.

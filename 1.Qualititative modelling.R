@@ -1,5 +1,5 @@
 # Script for modelling ETP interactions in TDGDLF ----------------------------------------------------------------
-# https://share.google/aimode/WSfLXfET0HReVDosg
+# https://share.google/aimode/rurRre1rpcfZCIJ75
 
 #Overall interpretation of qualitative modelling community matrix:
 # As 1, 0 and -1 define the direct pairwise interactions between nodes before system-wide feedbacks are calculated,
