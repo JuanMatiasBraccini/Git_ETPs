@@ -57,7 +57,7 @@ summarize_impacts <- function(resp_mat, label, Tol=tol)
     Median_Impact = round(apply(resp_mat, 1, median, na.rm = TRUE), 3)
   )
 }
-fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
+fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, Sig.value=0.05,
                      Decline.col, Increase.col, No.change.col)
 {
   #1. Community matrix
@@ -419,14 +419,14 @@ Matrix.scens=data.frame(Scenario=c('S1', 'S2', 'S3', 'S4', 'S5',
                                     paste(Base.mat,collapse='_'),
                                     paste(Base.mat,collapse='_')),
                         Change.magnitude=c(NA, NA, NA, 0, NA,
-                                           paste(c(0,0,0),collapse='_'),
-                                           paste(c(0,0,0,0),collapse='_')),
+                                           paste(c(0,0),collapse='_'),
+                                           paste(c(0,0,0),collapse='_')),
                         Change.from=c(NA, NA, NA, c('ASL'), NA,
-                                      paste(c('White.shark','Shark.fisheries','Shark.fisheries'),collapse='_'),
-                                      paste(c('White.shark','Shark.fisheries','Shark.fisheries','Shark.fisheries'),collapse='_')),
+                                      paste(c('White.shark','Shark.fisheries'),collapse='_'),
+                                      paste(c('White.shark','Shark.fisheries','Shark.fisheries'),collapse='_')),
                         Change.to=c(NA, NA, NA, c('Shark.fisheries'),NA,
-                                    paste(c('ASL','White.shark','Attacks'),collapse='_'),
-                                    paste(c('ASL','White.shark','Attacks','Demersals'),collapse='_')))
+                                    paste(c('ASL','White.shark'),collapse='_'),
+                                    paste(c('ASL','White.shark','Other.sharks'),collapse='_')))
 store=vector('list',nrow(Matrix.scens))
 names(store)=Matrix.scens$Name
 for(s in 1:length(store))
