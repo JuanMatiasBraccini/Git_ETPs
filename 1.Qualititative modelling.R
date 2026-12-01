@@ -31,10 +31,10 @@ rownames(my_matrix)=colnames(my_matrix)[-1]
 # Parameters ----------------------------------------------------
 hndl.out=file.path(Path,'Outputs')
 set.seed(42)
-N.sims <- 10000
+N.sims <- 1e4
 
 
-# QPress Analysis - Unvalidated-------------------------------------------------------------------------
+# Qualitative press perturbation analysis -------------------------------------------------------------------------
 make_perturb <- function(node_dict, changes)
 {
   v <- rep(0, length(node_dict))
@@ -46,22 +46,56 @@ make_perturb <- function(node_dict, changes)
     }
   return(v)
 }
-summarize_impacts <- function(resp_mat, label)
+summarize_impacts <- function(resp_mat, label, Tol=tol)
 {
   data.frame(
     Scenario = label,
     Variable = rownames(resp_mat),
-    Pct_Negative = round(rowMeans(resp_mat < -tol, na.rm = TRUE) * 100, 1),
-    Pct_Neutral  = round(rowMeans(abs(resp_mat) <= tol, na.rm = TRUE) * 100, 1),
-    Pct_Positive = round(rowMeans(resp_mat > tol, na.rm = TRUE) * 100, 1),
+    Pct_Negative = round(rowMeans(resp_mat < -Tol, na.rm = TRUE) * 100, 1),
+    Pct_Neutral  = round(rowMeans(abs(resp_mat) <= Tol, na.rm = TRUE) * 100, 1),
+    Pct_Positive = round(rowMeans(resp_mat > Tol, na.rm = TRUE) * 100, 1),
     Median_Impact = round(apply(resp_mat, 1, median, na.rm = TRUE), 3)
   )
 }
-fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
+fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
+                     Decline.col, Increase.col, No.change.col)
 {
-  #1. set up matrix
+  #1. Community matrix
+    #1.1 set up matrix
   rownames(mat_from_to) <- vars
   colnames(mat_from_to) <- vars
+  
+    #1.2 display matrix
+  display.mat=mat_from_to
+  clean_vars <- gsub(".", " ", vars, fixed = TRUE)
+  clean_vars=ifelse(clean_vars=='Rec fishers','Rec. fishing',clean_vars)
+  dimnames(display.mat) <- list(From = clean_vars, To = clean_vars)
+  display.mat <- as.data.frame(as.table(display.mat)) %>%
+    mutate(From = factor(From, levels = rev(clean_vars)),
+           To = factor(To, levels = clean_vars),
+           Sign = case_when(Freq ==  1 ~ "+",
+                            Freq == -1 ~ "−", # True minus sign
+                            Freq ==  0 ~ ""),   # Leave 0 blank for visual clarity (or use "0")
+           Effect = factor(Freq, levels = c(1, 0, -1), 
+                           labels = c("Positive (+1)", "None (0)", "Negative (-1)")))
+  p_matrix=display.mat%>%
+            ggplot(aes(x = To, y = From, fill = Effect)) +
+            geom_tile(color = "grey20", linewidth = 0.5, alpha=0.5) +
+            geom_text(aes(label = Sign), size = 5, fontface = "bold") +
+            scale_fill_manual(values = c("Positive (+1)" = Increase.col,
+                                         "None (0)" = No.change.col,
+                                         "Negative (-1)" = Decline.col)) +
+            scale_x_discrete(position = "top") +
+            labs(x = "Affected Variable (To)",
+                 y = "Exerting Variable (From)",
+                 fill = "Interaction") +
+            coord_fixed() +
+            theme_minimal(base_size = 12) +
+            theme(axis.text.x.top = element_text(angle = 45, hjust = 0, vjust = 0),
+                  panel.grid = element_blank(),
+                  legend.position = "bottom")
+  
+  
   
   #2. convert to QPress edge list (QPress expects To <- From, so transpose)
   mat_to_from <- t(mat_from_to)
@@ -114,20 +148,22 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
               filter(Variable != target_node) %>%
               select(Variable, Pct_Negative, Pct_Neutral, Pct_Positive) %>%
               pivot_longer(cols = starts_with("Pct_"), names_to = "Outcome", values_to = "Percentage") %>%
-              mutate(
-                Outcome = factor(Outcome, 
-                                 levels = c("Pct_Negative", "Pct_Neutral", "Pct_Positive"),
-                                 labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
-                Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage))
+              mutate(Variable=gsub(".", " ", Variable, fixed = TRUE) ,
+                     Variable=case_when(Variable=='Rec fishers'~'Rec. fishing',
+                                        TRUE~Variable),
+                      Outcome = factor(Outcome, 
+                                       levels = c("Pct_Negative", "Pct_Neutral", "Pct_Positive"),
+                                       labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
+                      Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage))
   
   p_unvalid=ggplot(plot_df, aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")), 
                       y = Plot_Pct, fill = Outcome)) +
             geom_col(width = 0.7, color = "white") +
             geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
             coord_flip() +
-            scale_fill_manual(values = c("Decline (-)" = "#d95f02", 
-                                         "No Change (0)" = "#bdbdbd", 
-                                         "Increase (+)" = "#1b9e77")) +
+            scale_fill_manual(values = c("Decline (-)" = Decline.col, 
+                                         "No Change (0)" = No.change.col, 
+                                         "Increase (+)" = Increase.col)) +
             scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100)) +
             labs(title = stringr::str_wrap(TITL, width = 55),
                  subtitle = paste0("Based on ", ncol(responses), " stable community matrices in QPress"),
@@ -207,8 +243,9 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
     valid_responses <- all_responses[, valid_flags, drop = FALSE]
     
     # 6.6 Summarize valid responses into comparison table
-    tbl_unfiltered <- summarize_impacts(all_responses, paste0("All Stable (n = ", ncol(all_responses), ")"))
-    tbl_validated  <- summarize_impacts(valid_responses, paste0("Empirically Validated (n = ", ncol(valid_responses), ")"))
+    tbl_unfiltered <- summarize_impacts(all_responses, paste0("All Stable (n = ", ncol(all_responses), ")"), Tol=tol)
+    tbl_validated  <- summarize_impacts(valid_responses, paste0("Empirically Validated (n = ", ncol(valid_responses), ")"),
+                                        Tol=tol)
     
     
     #7. Compare unfiltered and validated
@@ -216,7 +253,10 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
       filter(Variable != node_names[idx_fishery]) %>%
       select(Scenario, Variable, Pct_Negative, Pct_Neutral, Pct_Positive) %>%
       pivot_longer(cols = starts_with("Pct_"), names_to = "Outcome", values_to = "Percentage") %>%
-      mutate(Outcome = factor(Outcome,
+      mutate(Variable=gsub(".", " ", Variable, fixed = TRUE) ,
+             Variable=case_when(Variable=='Rec fishers'~'Rec. fishing',
+                                TRUE~Variable),
+             Outcome = factor(Outcome,
                          levels = c("Pct_Negative", "Pct_Neutral", "Pct_Positive"),
                          labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
              Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage))
@@ -227,9 +267,9 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
       geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
       coord_flip() +
       facet_wrap(~ Scenario) +
-      scale_fill_manual(values = c("Decline (-)" = "#d95f02",
-                                   "No Change (0)" = "#bdbdbd",
-                                   "Increase (+)" = "#1b9e77")) +
+      scale_fill_manual(values = c("Decline (-)" = Decline.col,
+                                   "No Change (0)" = No.change.col,
+                                   "Increase (+)" = Increase.col)) +
       scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100)) +
       labs(title = stringr::str_wrap(TITL, width = 55),
            subtitle = "Retaining only matrices that satisfy validation rules",
@@ -245,7 +285,9 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
       filter(Variable != node_names[idx_fishery]) %>%
       select(Scenario, Variable, Pct_Negative, Pct_Neutral, Pct_Positive) %>%
       pivot_longer(cols = starts_with("Pct_"), names_to = "Outcome", values_to = "Percentage") %>%
-      mutate(
+      mutate(Variable=gsub(".", " ", Variable, fixed = TRUE) ,
+             Variable=case_when(Variable=='Rec fishers'~'Rec. fishing',
+                                TRUE~Variable),
         Outcome = factor(Outcome,
                          levels = c("Pct_Negative", "Pct_Neutral", "Pct_Positive"),
                          labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
@@ -257,9 +299,9 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
       geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
       coord_flip() +
       facet_wrap(~ Scenario) +
-      scale_fill_manual(values = c("Decline (-)" = "#d95f02",
-                                   "No Change (0)" = "#bdbdbd",
-                                   "Increase (+)" = "#1b9e77")) +
+      scale_fill_manual(values = c("Decline (-)" = Decline.col,
+                                   "No Change (0)" = No.change.col,
+                                   "Increase (+)" = Increase.col)) +
       scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100)) +
       labs(title = stringr::str_wrap(TITL, width = 55),
            subtitle = "Retaining only matrices that satisfy validation rules",
@@ -274,12 +316,15 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
     # 9.1. Extract ASL outcomes under Close Shark Fishery scenario for validated matrices
     asl_closure_resp <- valid_responses[idx_asl, ]
     asl_outcome <- ifelse(asl_closure_resp > tol, "Recovery (+)", "Decline (-)")
-    table(asl_outcome)
+    ASL_outcome=table(asl_outcome)
     
     # 9.2. Build readable edge labels from sim$edges (e.g., "White.shark -> ASL")
-    edge_labels <- paste0(node_names[as.integer(sim$edges$From)],
+    node_names1=node_names
+    node_names1=gsub(".", " ", node_names1, fixed = TRUE)
+    node_names1=ifelse(node_names1=='Rec fishers','Rec. fishing',node_names1)
+    edge_labels <- paste0(node_names1[as.integer(sim$edges$From)],
                    ifelse(sim$edges$Type == "P", " -> ", " -* "),
-                   node_names[as.integer(sim$edges$To)])
+                   node_names1[as.integer(sim$edges$To)])
     
     # Convert valid_w to interaction magnitudes (absolute link strengths)
     valid_w <- sim$w[valid_flags, , drop = FALSE]
@@ -292,6 +337,23 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
     w_scaled <- as.data.frame(scale(w_mag[, edge_labels]))
     w_scaled$ASL_Recovery <- w_mag$ASL_Recovery
     glm_fit <- glm(ASL_Recovery ~ ., data = w_scaled, family = binomial())
+    aov_seq <- anova(glm_fit, test = "Chisq")
+    
+    dev_explained_seq <- data.frame(Term = rownames(aov_seq),
+                                    Deviance = aov_seq$Deviance,
+                                    Pct_Null_Deviance = (aov_seq$Deviance / glm_fit$null.deviance) * 100)
+    p_dev_exp=dev_explained_seq%>%
+            ggplot(aes(x = reorder(Term, Pct_Null_Deviance), y = Pct_Null_Deviance)) +
+            geom_col(fill = "#2c7fb8", width = 0.7) +
+            geom_text(aes(label = sprintf("%.1f%%", Pct_Null_Deviance)), hjust = -0.15, size = 3.5) +
+            coord_flip() +
+            scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
+            labs(title = "Sequential Deviance Explained by Model Term",
+                 x = NULL, y = "Null Deviance Explained (%)") +
+            theme_minimal(base_size = 12) +
+            theme(panel.grid.major.y = element_blank(),
+                  panel.grid.minor = element_blank())
+    
     coef_summary <- as.data.frame(summary(glm_fit)$coefficients)[-1, ] # Drop intercept
     coef_summary$Edge <- rownames(coef_summary)
     colnames(coef_summary) <- c("LogOdds_Std", "SE", "z_value", "p_value", "Edge")
@@ -304,20 +366,23 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
              Edge=gsub("`", "", Edge))
     
     # 4. Plot A: Tornado Plot of Top 12 Interaction Weights Driving ASL Outcome
-    p_tornado=ggplot(top_drivers%>%filter(p_value < Sig.value), aes(x = reorder(Edge, abs(z_value)), y = z_value, fill = Direction)) +
-        geom_col(width = 0.7) +
-        geom_hline(yintercept = c(-1.96, 1.96), linetype = "dashed", color = "grey40") +
-        geom_hline(yintercept = 0, color = "black") +
-        coord_flip() +
-        scale_fill_manual(values = c("Drives ASL Decline (-)" = "#d95f02",
-                                     "Promotes ASL Recovery (+)" = "#1b9e77")) +
-        labs(title = stringr::str_wrap("Key Interaction Weights Determining ASL Outcome Under Fishery Closure", width = 55),
-              subtitle = paste("z-scores across",ncol(valid_responses),"validated matrices (dashed= Sig. diff)"),
-              x = "Network Interaction Link",
-              y = "Standardized Effect on ASL Recovery Probability (z-score)",
-              fill = NULL) +
-        theme_minimal(base_size = 11) +
-        theme(legend.position = "top")
+    These.terms=dev_explained_seq%>%filter(Pct_Null_Deviance>=Min.dev.exp)%>%mutate(Term=gsub("`", "", Term))%>%pull(Term)
+    p_tornado=top_drivers%>%
+                filter(Edge %in%These.terms)%>%
+                ggplot(aes(x = reorder(Edge, abs(z_value)), y = z_value, fill = Direction)) +
+                geom_col(width = 0.7) +
+                geom_hline(yintercept = c(-1.96, 1.96), linetype = "dashed", color = "grey40") +
+                geom_hline(yintercept = 0, color = "black") +
+                coord_flip() +
+                scale_fill_manual(values = c("Drives ASL Decline (-)" = Decline.col,
+                                             "Promotes ASL Recovery (+)" = Increase.col)) +
+                labs(title = stringr::str_wrap("Key Interaction Weights Determining ASL Outcome Under Fishery Closure", width = 55),
+                      subtitle = paste("z-scores across",ncol(valid_responses),"validated matrices (dashed= Sig. diff)"),
+                      x = "Network Interaction Link",
+                      y = "Standardized Effect on ASL Recovery Probability (z-score)",
+                      fill = NULL) +
+                theme_minimal(base_size = 11) +
+                theme(legend.position = "top")
     
 
     return(list(summary_table_unvalid=summary_table_unvalid,
@@ -325,26 +390,43 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Sig.value=0.05)
                 p_unvalid=p_unvalid,
                 p_unval_vs_val=p_unval_vs_val,
                 p_val=p_val,
+                p_matrix=p_matrix,
+                ASL.recovery_outcome=ASL_outcome,
                 ASL.recovery_p_tornado=p_tornado,
                 ASL.recovery_top_drivers=top_drivers[, c("Edge", "LogOdds_Std", "z_value", "p_value", "Direction")]))
     
   }else
   {
     return(list(summary_table_unvalid=summary_table_unvalid,
-                p_unvalid=p_unvalid)) 
+                p_unvalid=p_unvalid, p_matrix=p_matrix)) 
   }
 }
 
-Base.mat=c("ASL","White.shark","Shark.fisheries","Attacks","Demersals","Depredation","Other.sharks","Deterrents","Rec.fishers")
+Full=colnames(my_matrix)[-1]
+Base.mat=subset(Full,!Full%in%c("Humans","Other.mammals","Imports","Footprint"))
 A.W.SF=c("ASL","White.shark","Shark.fisheries")
-Full=c("ASL","White.shark","Shark.fisheries","Humans","Attacks","Demersals","Depredation","Other.sharks","Other.mammals","Deterrents","Rec.fishers")
 
-Matrix.scens=data.frame(Scenario=c('S1', 'S2', 'S3', 'S4'),
-                        Name=c('Base', 'ASL.Fishery.whites.only', 'With.humans.other.mammals', 'Base_0.ASL.to.Fishery'),
-                        keep.vars=c(paste(Base.mat,collapse='_'), paste(A.W.SF,collapse='_'), paste(Full,collapse='_'), paste(Base.mat,collapse='_')),
-                        Change.magnitude=c(NA, NA, NA, 0),
-                        Change.from=c(NA, NA, NA, c('ASL')),
-                        Change.to=c(NA, NA, NA, c('Shark.fisheries')))
+
+Matrix.scens=data.frame(Scenario=c('S1', 'S2', 'S3', 'S4', 'S5', 
+                                   'S6',
+                                   'S7'),
+                        Name=c('Base', 'ASL.Fishery.whites.only', 'Full',
+                               'Base_0.ASL.to.Fishery', 'Base_imports', 
+                               'ASL net postive',
+                               'ASL net postive full'),
+                        keep.vars=c(paste(Base.mat,collapse='_'), paste(A.W.SF,collapse='_'), paste(Full,collapse='_'),
+                                    paste(Base.mat,collapse='_'), paste(c(Base.mat,"Imports","Footprint"),collapse='_'),
+                                    paste(Base.mat,collapse='_'),
+                                    paste(Base.mat,collapse='_')),
+                        Change.magnitude=c(NA, NA, NA, 0, NA,
+                                           paste(c(0,0,0),collapse='_'),
+                                           paste(c(0,0,0,0),collapse='_')),
+                        Change.from=c(NA, NA, NA, c('ASL'), NA,
+                                      paste(c('White.shark','Shark.fisheries','Shark.fisheries'),collapse='_'),
+                                      paste(c('White.shark','Shark.fisheries','Shark.fisheries','Shark.fisheries'),collapse='_')),
+                        Change.to=c(NA, NA, NA, c('Shark.fisheries'),NA,
+                                    paste(c('ASL','White.shark','Attacks'),collapse='_'),
+                                    paste(c('ASL','White.shark','Attacks','Demersals'),collapse='_')))
 store=vector('list',nrow(Matrix.scens))
 names(store)=Matrix.scens$Name
 for(s in 1:length(store))
@@ -352,7 +434,7 @@ for(s in 1:length(store))
   Nm=paste(c(Matrix.scens$Scenario[s],Matrix.scens$Name[s]),collapse='_')
   print(paste('-------Running ----- ',Nm))
   
-  #run function over matrix scenario
+  #run function over community matrix scenario
   my_mat=as.matrix(my_matrix[, -1])
   keepV=str_split_1(Matrix.scens$keep.vars[s], "_")
   my_mat=my_mat[match(keepV,rownames(my_mat)),match(keepV,colnames(my_mat))]
@@ -360,7 +442,9 @@ for(s in 1:length(store))
   {
     id.from=match(str_split_1(Matrix.scens$Change.from[s], "_"),rownames(my_mat))
     id.to=match(str_split_1(Matrix.scens$Change.to[s], "_"),colnames(my_mat))
-    my_mat[id.from,id.to]=Matrix.scens$Change.magnitude[s]  
+    Magni=as.numeric(str_split_1(Matrix.scens$Change.magnitude[s], "_"))
+    my_mat[id.from,id.to]=Magni
+    diag(my_mat)=-1
   }
 
   store[[s]]=fun.Q_press(vars = colnames(my_mat),
@@ -368,7 +452,10 @@ for(s in 1:length(store))
                          n.sims=N.sims,
                          Name=Nm,
                          tol= 1e-5,
-                         TITL= "Projected Ecosystem & Socio-Economic Response to Shark Fishery Closure")
+                         TITL= "Projected Ecosystem & Socio-Economic Response to Shark Fishery Closure",
+                         Decline.col="#d95f02", 
+                         Increase.col="#1b9e77", 
+                         No.change.col="grey85") 
   
   #export scenario outputs
   write.csv(store[[s]]$summary_table_unvalid,
@@ -382,6 +469,10 @@ for(s in 1:length(store))
   }
   if('p_unval_vs_val'%in%names(store[[s]]))
   {
+    print(store[[s]]$p_matrix)
+    ggsave(file.path(hndl.out,paste0("QPress/Community.matrix_",Nm,".tiff")),width = 8,height = 7,compression = "lzw")
+    
+    
     print(store[[s]]$p_unval_vs_val)
     ggsave(file.path(hndl.out,paste0("QPress/Unvalidated_vs_Validated_",Nm,".tiff")),width = 8,height = 7,compression = "lzw")
     
@@ -401,144 +492,6 @@ for(s in 1:length(store))
 
 
 
-
-# QPress Analysis - Management options -------------------------------------------------------------------------
-do.this=FALSE
-if(do.this)
-{
-  # compare three distinct policy scenarios side-by-side:
-  # 1. Close Shark Fishery Only (Shark.fisheries = -1)
-  # 2. Close Fishery + Boost Deterrents (Shark.fisheries = -1, Deterrents = +1)
-  # 3. Status Quo Fishery + Boost Deterrents (Deterrents = +1)
-  # Extract the 2,223 validated parameter sets
-  valid_w <- sim$w[valid_flags, , drop = FALSE]
-  
-  # Define the three policy perturbation functions
-  fn_scen1 <- press.impact(model_edges, perturb = make_perturb(node_names, list("Shark" = -1)))
-  fn_scen2 <- press.impact(model_edges, perturb = make_perturb(node_names, list("Shark" = -1, "Deterrents" = 1)))
-  fn_scen3 <- press.impact(model_edges, perturb = make_perturb(node_names, list("Deterrents" = 1)))
-  
-  run_scenario <- function(fn, label) {
-    resp <- matrix(NA, nrow = n_nodes, ncol = nrow(valid_w))
-    rownames(resp) <- node_names
-    for (i in seq_len(nrow(valid_w))) {
-      W_mat <- matrix(0, nrow = n_nodes, ncol = n_nodes)
-      W_mat[cbind(edge_to, edge_from)] <- valid_w[i, ]
-      resp[, i] <- fn(W_mat)
-    }
-    summarize_impacts(resp, label)
-  }
-  
-  # Run all three scenarios on validated matrices
-  scen_df <- bind_rows(
-    run_scenario(fn_scen1, "1. Close Shark Fishery"),
-    run_scenario(fn_scen2, "2. Close Fishery + Deterrents"),
-    run_scenario(fn_scen3, "3. Deterrents Only (Status Quo)")
-  )
-  
-  # Print comparison table for key management endpoints (ASL, Attacks, Depredation, White.shark)
-  scen_df %>%
-    filter(Variable %in% c("ASL", "Attacks", "Depredation", "White.shark", "Rec.fishers")) %>%
-    arrange(Variable, Scenario) %>%
-    print(row.names = FALSE)
-  
-  # Plot multi-scenario comparison
-  plot_scen <- scen_df %>%
-    filter(Variable != node_names[idx_fishery]) %>%
-    select(Scenario, Variable, Pct_Negative, Pct_Neutral, Pct_Positive) %>%
-    pivot_longer(cols = starts_with("Pct_"), names_to = "Outcome", values_to = "Percentage") %>%
-    mutate(
-      Outcome = factor(Outcome,
-                       levels = c("Pct_Negative", "Pct_Neutral", "Pct_Positive"),
-                       labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
-      Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage)
-    )
-  
-  ggplot(plot_scen, aes(x = Variable, y = Plot_Pct, fill = Outcome)) +
-    geom_col(width = 0.7, color = "white") +
-    geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
-    coord_flip() +
-    facet_wrap(~ Scenario) +
-    scale_fill_manual(values = c("Decline (-)" = "#d95f02",
-                                 "No Change (0)" = "#bdbdbd",
-                                 "Increase (+)" = "#1b9e77")) +
-    scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100)) +
-    labs(
-      title = "Management Scenario Comparison Across Empirically Validated Models",
-      subtitle = paste0("Evaluated across n = ", nrow(valid_w), " validated community matrices"),
-      x = NULL,
-      y = "Percentage of Validated Simulations",
-      fill = "Net Direction of Change"
-    ) +
-    theme_minimal(base_size = 11) +
-    theme(legend.position = "top",
-          strip.text = element_text(face = "bold", size = 10))
-  
-  pub_table <- scen_df %>%
-    filter(Variable != node_names[idx_fishery]) %>%
-    mutate(
-      Variable = gsub("\\.", " ", Variable),
-      Decline_Pct  = sprintf("%.1f%%", Pct_Negative),
-      Neutral_Pct  = sprintf("%.1f%%", Pct_Neutral),
-      Increase_Pct = sprintf("%.1f%%", Pct_Positive),
-      Median_Score = sprintf("%.3f", Median_Impact)
-    ) %>%
-    select(
-      Scenario,
-      Variable,
-      `Decline (-)` = Decline_Pct,
-      `No Change (0)` = Neutral_Pct,
-      `Increase (+)` = Increase_Pct,
-      `Median Impact` = Median_Score
-    )
-  
-  # 2. Export to CSV
-  write.csv(pub_table, file.path(hndl.out,"QPress/Scenario_Summary.csv"), row.names = FALSE)  
-  
-  
-  # 3. Export clean LaTeX table (booktabs format)
-  tex_lines <- c(
-    "\\begin{table}[htbp]",
-    "\\centering",
-    "\\caption{Probabilistic ecosystem and socio-economic outcomes across management scenarios ($n = 2,223$ empirically validated QPress matrices).}",
-    "\\label{tab:qpress_scenarios}",
-    "\\begin{tabular}{llrrrr}",
-    "\\toprule",
-    "Scenario & Variable & Decline (-) & No Change (0) & Increase (+) & Median Impact \\\\",
-    "\\midrule"
-  )
-  
-  current_scen <- ""
-  for (r in seq_len(nrow(pub_table))) {
-    scen_label <- ifelse(pub_table$Scenario[r] == current_scen, "", pub_table$Scenario[r])
-    if (pub_table$Scenario[r] != current_scen && r > 1) {
-      tex_lines <- c(tex_lines, "\\midrule")
-    }
-    current_scen <- pub_table$Scenario[r]
-    
-    # Escape % signs for LaTeX
-    row_str <- sprintf(
-      "%s & %s & %s & %s & %s & %s \\\\",
-      scen_label,
-      pub_table$Variable[r],
-      gsub("%", "\\\\%", pub_table$`Decline (-)`[r]),
-      gsub("%", "\\\\%", pub_table$`No Change (0)`[r]),
-      gsub("%", "\\\\%", pub_table$`Increase (+)`[r]),
-      pub_table$`Median Impact`[r]
-    )
-    tex_lines <- c(tex_lines, row_str)
-  }
-  
-  tex_lines <- c(
-    tex_lines,
-    "\\bottomrule",
-    "\\end{tabular}",
-    "\\end{table}"
-  )
-  
-  writeLines(tex_lines, file.path(hndl.out,"QPress/Scenario_Summary.tex"))   
-  
-}
 
 # Loop Analysis-------------------------------------------------------------------------
 #way too simplistic, cannot handle high level of interactions, yields unresolved relations (NAs)
