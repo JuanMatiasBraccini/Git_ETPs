@@ -9,7 +9,7 @@ library(uqsa)  #remotes::install_github("icpm-kth/uqsa")
 
 # ==============================================================================
 # 1. BASELINE MATRICES & HELPER FUNCTIONS
-# =============================================================================
+# ============================================================================
 
 vars_9x9 <- c("ASL", "White.shark", "Shark.fisheries", "Attacks", 
               "Demersals", "Depredation", "Other.sharks", "Deterrents", "Rec.fishers")
