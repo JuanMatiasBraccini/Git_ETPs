@@ -7,6 +7,7 @@
 #  a value of 0 represents that an increase in [From] has a no direct effect (i.e. no direct causal link) on [To].
 #  a value of -1 represents that an increase in [From] has a direct negative effect (i.e. directly decreases) on [To].
 
+# Standard Loop Analysis: way too simplistic, cannot handle high level of interactions, yields unresolved relations (NAs)
 
 # Header-------------------------------------------------------------------------
 library(LoopAnalyst)
@@ -15,9 +16,8 @@ library(DiagrammeR)
 library(readxl)
 library(tidyverse)
 library(QPress)   #devtools::install_github("SWotherspoon/QPress", build_vignettes = TRUE)
-#library(ggplot2)
-#library(dplyr)
-#library(tidyr)
+library(igraph)
+library(ggraph)
 
 Usr="myb"
 handl_OneDrive=function(x)paste('C:/Users',Usr,'OneDrive - Department of Primary Industries and Regional Development/Matias',x,sep='/')
@@ -35,6 +35,7 @@ N.sims <- 1e4
 
 
 # Qualitative press perturbation analysis -------------------------------------------------------------------------
+ggsave <- function(..., bg = "white") ggplot2::ggsave(..., bg = bg) 
 make_perturb <- function(node_dict, changes)
 {
   v <- rep(0, length(node_dict))
@@ -78,6 +79,7 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
                             Freq ==  0 ~ ""),   # Leave 0 blank for visual clarity (or use "0")
            Effect = factor(Freq, levels = c(1, 0, -1), 
                            labels = c("Positive (+1)", "None (0)", "Negative (-1)")))
+  #display as tiles
   p_matrix=display.mat%>%
             ggplot(aes(x = To, y = From, fill = Effect)) +
             geom_tile(color = "grey20", linewidth = 0.5, alpha=0.5) +
@@ -95,6 +97,32 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
                   panel.grid = element_blank(),
                   legend.position = "bottom")
   
+  # display as network
+  edges1 <- display.mat %>%
+    filter(Freq != 0) %>%
+    select(from = From, to = To, Effect, Freq)
+  nodes <- data.frame(name = unique(c(display.mat$From, display.mat$To)))
+  net <- graph_from_data_frame(d = edges1, vertices = nodes, directed = TRUE)
+  set.seed(42) 
+  p_network <- ggraph(net, layout = "circle") + 
+    geom_edge_fan(aes(color = Effect, edge_linetype = Effect, filter = from != to),
+                  arrow = arrow(length = unit(3.5, "mm"), type = "closed"),
+                  start_cap = circle(10, "mm"),end_cap = circle(10, "mm"),strength = 0.8,edge_width = 1) +
+    geom_edge_loop(aes(color = Effect, edge_linetype = Effect, filter = from == to),
+                   arrow = arrow(length = unit(3, "mm"), type = "closed"),
+                   start_cap = circle(10, "mm"), end_cap = circle(10, "mm"),edge_width = 0.8,alpha = 0.7) +
+    geom_node_point(size = 24, color = "grey20", fill = "steelblue",alpha=0.25, shape = 21, stroke = 1.2) +
+    geom_node_text(aes(label = stringr::str_wrap(name, width = 10)),size = 3.2,
+                   fontface = "bold",lineheight = 0.9) +
+    scale_edge_color_manual(name = "Interaction",
+                            values = c("Positive (+1)" = Increase.col,"Negative (-1)" = Decline.col)) +
+    scale_edge_linetype_manual(name = "Interaction",
+                               values = c("Positive (+1)" = "solid","Negative (-1)" = "dashed"))+
+    scale_x_continuous(expand = expansion(mult = 0.18)) +
+    scale_y_continuous(expand = expansion(mult = 0.18)) +
+    theme_void(base_size = 12) +
+    theme(legend.position = "bottom",
+          legend.title = element_text(face = "bold"))
   
   
   #2. convert to QPress edge list (QPress expects To <- From, so transpose)
@@ -391,6 +419,7 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
                 p_unval_vs_val=p_unval_vs_val,
                 p_val=p_val,
                 p_matrix=p_matrix,
+                p_network=p_network,
                 ASL.recovery_outcome=ASL_outcome,
                 ASL.recovery_p_tornado=p_tornado,
                 ASL.recovery_top_drivers=top_drivers[, c("Edge", "LogOdds_Std", "z_value", "p_value", "Direction")]))
@@ -472,6 +501,8 @@ for(s in 1:length(store))
     print(store[[s]]$p_matrix)
     ggsave(file.path(hndl.out,paste0("QPress/Community.matrix_",Nm,".tiff")),width = 8,height = 7,compression = "lzw")
     
+    print(store[[s]]$p_network)
+    ggsave(file.path(hndl.out,paste0("QPress/Community.matrix.network_",Nm,".tiff")),width = 8,height = 7,compression = "lzw")
     
     print(store[[s]]$p_unval_vs_val)
     ggsave(file.path(hndl.out,paste0("QPress/Unvalidated_vs_Validated_",Nm,".tiff")),width = 8,height = 7,compression = "lzw")
@@ -493,5 +524,3 @@ for(s in 1:length(store))
 
 
 
-# Loop Analysis-------------------------------------------------------------------------
-#way too simplistic, cannot handle high level of interactions, yields unresolved relations (NAs)
