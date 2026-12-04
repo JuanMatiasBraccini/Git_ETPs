@@ -25,9 +25,12 @@ fn.source1("auxiliary_functions.r")
 fn.source1("SS3_functions.R")
 fn.in=function(NM) fread(paste(Dat.repository,NM,sep=""),data.table=FALSE)
 source(handl_OneDrive('Analyses/SOURCE_SCRIPTS/Git_other/ggplot.themes.R'))
+source(handl_OneDrive("Analyses/SOURCE_SCRIPTS/Git_other/send.emails.R"))
+Send.email.to="matias.braccini@dpird.wa.gov.au"
+
 Dat.repository=handl_OneDrive('Analyses/Data_outs/')  #locations where all data are stored  
 
-catch.only=c('CMSY','SSS')
+catch.only=c('DBSRA','CMSY','SSS')
 KTCH.UNITS="TONNES" #"KGS"    
 if(KTCH.UNITS=="KGS") unitS=1000
 if(KTCH.UNITS=="TONNES") unitS=1
@@ -78,10 +81,32 @@ Plus.gp.size=1.25                         #add 25% to max size make sure no accu
 bump.up.max.size.population=FALSE         #leave as FALSE so SS flags when Linf is too high
 resample.h.greynurse=FALSE  #no need to resample h
 drop.min.pop.bin.size=NULL  #reduce min pop size bin a bit
+do.ensemble.simulations=FALSE
+Ensemble.weight='equal'
+Wei.SSS=2               #give more weight to SSS given biological realism
+n.last.catch.yrs_MSY.catch.only=5
+col.Target='forestgreen'
+col.Threshold='orange'
+col.Limit='red'
+COM.limit=1  #as proportion of MSY
+COM.threshold=0.8
+COM.target=0.5
+do.F.series=do.F.over.Fmsy.series=FALSE
+do.B.over.Bmsy.series=TRUE
 
 #---2. Catch --------------------------------------
 Get.ktch=fn.import.catch.data(KTCH.UNITS) 
-ktch.combined=Get.ktch$Total%>%
+Indo.IUU.apprehensions.only=read.csv(paste0(Dat.repository,'recons_Indo.IUU_based only on apprehensions.csv'))
+if(KTCH.UNITS=="TONNES") Indo.IUU.apprehensions.only$LIVEWT.c=Indo.IUU.apprehensions.only$LIVEWT.c/1000
+dumi.INDO=Get.ktch$Total%>%
+              filter(Data.set=='Indonesia')%>%
+              dplyr::select(-LIVEWT.c)%>%
+              left_join(Indo.IUU.apprehensions.only%>%dplyr::select(FINYEAR,SPECIES,LIVEWT.c),
+                        by=c('FINYEAR','SPECIES'))
+Tot.Ktch=Get.ktch$Total%>% #using forfeitures drives greynurse catch in recent years too high, use apprehensions only
+          filter(!Data.set=='Indonesia')%>%
+          bind_rows(dumi.INDO)
+ktch.combined=Tot.Ktch%>%
                 group_by(SPECIES,Name,finyear)%>%
                 summarise(Tonnes=sum(LIVEWT.c,na.rm=T), .groups = 'drop')%>%
                 filter(SPECIES%in%as.numeric(names(Keep.species)))%>%
@@ -122,9 +147,10 @@ if(prelim)
      ggplot(aes(finyear,Tonnes,color=Name))+
      geom_point()
 }
-Last.yr.ktch=Get.ktch$Total%>%
-  filter(finyear==max(Get.ktch$Total$finyear))%>%distinct(FINYEAR)%>%pull(FINYEAR)
+Last.yr.ktch=Tot.Ktch%>%
+  filter(finyear==max(Tot.Ktch$finyear))%>%distinct(FINYEAR)%>%pull(FINYEAR)
 Last.yr.ktch="2023-24"
+Last.yr.ktch.numeric=as.numeric(substr(Last.yr.ktch,1,4)) 
 
 #---3. Life history and demography --------------------------------------
 LH.data=read.csv(handl_OneDrive('Data/Life history parameters/Life_History.csv'))
@@ -295,7 +321,16 @@ if(do.r.prior)
   
   rm(store.species.r)
 }
-  
+if(!do.r.prior)
+{
+  store.species.r_M.age.invariant=vector('list',N.sp)
+  for(l in 1:N.sp) 
+  {
+    hndl.dummy=file.path(handl_OneDrive(hndl),capitalize(List.sp[[l]]$Name),"demography")
+    store.species.r_M.age.invariant[[l]]=read.csv(paste(hndl.dummy,"/r.prior_M.age.invariant.csv",sep=''))
+  }
+}
+
 if(do.steepness)
 {
   fn.source("Steepness.R")
@@ -479,6 +514,8 @@ fn.age.mat.per=function(d,mat.per=0.1)
 #Create list of parameters
 List.sp=vector('list',N.sp)
 names(List.sp)=Keep.species
+Lista.sp.outputs=list(Keep.species)
+names(Lista.sp.outputs)='all species'
 RESILIENCE=List.sp
 List.sp <- imap(List.sp, ~ list(Name = .y))
 for(i in 1:N.sp)
@@ -605,7 +642,7 @@ for(i in 1:N.sp) List.sp[[i]]$First_Mature_Age=fn.age.mat.per(d=List.sp[[i]])
 
 
 #---4. Catch-only assessments --------------------------------------
-Catch.only.species=Keep.species
+Catch.only.species=Catch.only.species_display=Keep.species
 #Catch.only.species_display=Catch.only.species
 #Catch.only.species_only.ktch=Keep.species
 
