@@ -5,18 +5,17 @@
   #check 'Historical.pup.count'
   # using dummy ATM for the following: 
       # dbca_contemp_pups (DBCA contemporary counts) 
-      # obs_annual_mortality & cryptic_scalar (fishery observer/logbook interaction rates for McAuley et al; use number dead in a year.
-
-library(dplyr)
-library(tidyr)
-library(ggplot2)
+library(tidyverse)
+#library(dplyr)
+#library(tidyr)
+#library(ggplot2)
 
 # ==============================================================================
 # 1. INPUT DATA: SPATIAL MANAGEMENT ZONES & BASELINE COUNTS
 # ==============================================================================
 #Zones
 Management.zones=c("West Coast - Abrolhos","West Coast - Mid-West (Jurien/Cervantes)",
-                   "South Coast - Albany/Bremer","South Coast - Recherche Archipelago")
+                   "South Coast - West of Bremer Bay","South Coast - East Bremer Bay")
 
 # Historical baseline pup counts (e.g., 2010s census benchmarks)
 Historical.pup.count=c(140, 210, 180, 420) 
@@ -28,10 +27,41 @@ names(dbca_contemp_pups)=Management.zones
 
 # Annual estimated fishery mortalities (from logbooks/observer data)
 # Note: Consider scaling raw observations for cryptic mortality (drop-out)
-obs_annual_mortality = c(0.4, 1.2, 0.8, 2.5)
+McAuley.Simp.2003=data.frame(Region=c(1,2,3),
+                             East.lon=c(129,124,119),
+                             West.lon=c(124,119,116),
+                             Period=rep('1994-1999',3),
+                             Total.effort=c(155046,151616,168138),
+                             Observed.effort=c(3984,2792,7614),
+                             Effort.units=rep('km.gn.hours',3),
+                             ASL=c(0,1,0),
+                             Seal=c(0,1,0))  
+Usr="myb"
+handl_OneDrive=function(x)paste('C:/Users',Usr,'OneDrive - Department of Primary Industries and Regional Development/Matias',x,sep='/')
+Total.effort.zone2=read.csv(handl_OneDrive('Analyses/Data_outs/Annual.zone.eff.hours.csv'))
+Current.effort=mean(tail(Total.effort.zone2$Zone2*1000,3))
+  #Total observed mortality
+Observed.mortality.rate_combined=with(McAuley.Simp.2003,(sum(ASL)+sum(Seal))/sum(Observed.effort))
+Observed.mortality.rate_ASL=with(McAuley.Simp.2003,(sum(ASL))/sum(Observed.effort))
+Tot.mort_combined=Observed.mortality.rate_combined*Current.effort
+Tot.mort_ASL=Observed.mortality.rate_ASL*Current.effort
+  #Zone observed mortality (split total proportional to number of colonies in each zone)
+km2_West.Brem=581.7
+km2_East.Brem=10074.1
+prop.col.West.Brem=km2_West.Brem/(km2_West.Brem+km2_East.Brem)
+prop.col.East.Brem=1-prop.col.East.Brem
+East.Bremer_combined=round(Tot.mort_combined*prop.col.East.Brem)
+East.Bremer_ASL=  round(Tot.mort_ASL*prop.col.East.Brem)
+West.Bremer_combined= round(Tot.mort_combined*prop.col.West.Brem)
+West.Bremer_ASL= round(Tot.mort_ASL*prop.col.West.Brem)
+  
+obs_annual_mortality = c(0, 0, West.Bremer_combined, East.Bremer_combined)   #closed fishery in West Coast
 names(obs_annual_mortality)=Management.zones
 
-cryptic_scalar = c(1.5, 1.5, 1.5, 1.5) # proportional increase in mortality due to unobserved drop-outs
+obs_annual_mortality2 = c(0, 0, West.Bremer_ASL, East.Bremer_ASL)   #only considering ASLs
+names(obs_annual_mortality)=Management.zones
+
+cryptic_scalar = c(1, 1, 1, 1) # proportional increase in mortality due to unobserved drop-outs
 names(cryptic_scalar)=Management.zones
 
 #combine data
