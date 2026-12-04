@@ -70,7 +70,7 @@ Tar.prop.bmsny=1.2
 Biomass.threshold="Bmsy"
 Minimum.acceptable.blim=0.2
 Lim.prop.bmsy=0.5
-do.parallel.SSS=TRUE
+do.parallel.SSS=FALSE #TRUE
 SSS_criteria.delta.fin.dep=0.02
 do.random.h=TRUE  #take a random sample of h and M for SS or use empirical distributions
 Max.h.shark=.8   #mean of blue shark h (ICCAT 2023 assessment; Cortes 2016, Kai & Fujinami 2018).
@@ -234,8 +234,8 @@ if(do.r.prior)
   names(store.species.r_M.age.invariant)=names(store.species.r_M.at.age)=Keep.species
   for(l in 1:N.sp)  
   {
-    print(paste("extract r prior ","--",List.sp[[l]]$Name))
-    PATH=handl_OneDrive(file.path(hndl,capitalize(List.sp[[l]]$Name),'demography'))
+    print(paste("extract r prior ","--",Keep.species[l]))
+    PATH=handl_OneDrive(file.path(hndl,capitalize(Keep.species[l]),'demography'))
     if(!file.exists(PATH)) dir.create(file.path(PATH))
     setwd(PATH)
     
@@ -306,7 +306,7 @@ if(do.r.prior)
   #Plot each M estimator 
   for(l in 1:N.sp)
   {
-    print(paste("plot M derived for each estimator","--",List.sp[[l]]$Name))
+    print(paste("plot M derived for each estimator","--",Keep.species[l]))
     store.species.r_M.age.invariant[[l]]$nat.mort.sim%>%
       ggplot(aes(x=Age, y=M.mean,color=Method))+
       geom_point()+
@@ -326,7 +326,7 @@ if(!do.r.prior)
   store.species.r_M.age.invariant=vector('list',N.sp)
   for(l in 1:N.sp) 
   {
-    hndl.dummy=file.path(handl_OneDrive(hndl),capitalize(List.sp[[l]]$Name),"demography")
+    hndl.dummy=file.path(handl_OneDrive(hndl),capitalize(Keep.species[l]),"demography")
     store.species.r_M.age.invariant[[l]]=read.csv(paste(hndl.dummy,"/r.prior_M.age.invariant.csv",sep=''))
   }
 }
@@ -412,8 +412,8 @@ if(do.steepness)
   names(steepNs_M.at.age)=names(steepNs_M.age.invariant)=Keep.species
   for(l in 1:N.sp)
   {
-    print(paste("extract steepness value ","--",List.sp[[l]]$Name))
-    PATH=handl_OneDrive(file.path(hndl,capitalize(List.sp[[l]]$Name),'steepness'))
+    print(paste("extract steepness value ","--",Keep.species[l]))
+    PATH=handl_OneDrive(file.path(hndl,capitalize(Keep.species[l]),'steepness'))
     if(!file.exists(PATH)) dir.create(file.path(PATH))
     setwd(PATH)
 
@@ -646,6 +646,6 @@ Catch.only.species=Catch.only.species_display=Keep.species
 #Catch.only.species_display=Catch.only.species
 #Catch.only.species_only.ktch=Keep.species
 
-#Execute Catch only function  #ACA
+#Execute Catch only function  
 dcatch <- NULL
 fn.source1("Apply_catch only assessments.R")  #~60 mins per species (DBSRA, CMSY & SSS, 1 scenario)
