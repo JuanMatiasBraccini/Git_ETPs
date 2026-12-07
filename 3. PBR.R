@@ -49,7 +49,7 @@ Tot.mort_ASL=Observed.mortality.rate_ASL*Current.effort
 km2_West.Brem=581.7
 km2_East.Brem=10074.1
 prop.col.West.Brem=km2_West.Brem/(km2_West.Brem+km2_East.Brem)
-prop.col.East.Brem=1-prop.col.East.Brem
+prop.col.East.Brem=1-prop.col.West.Brem
 East.Bremer_combined=round(Tot.mort_combined*prop.col.East.Brem)
 East.Bremer_ASL=  round(Tot.mort_ASL*prop.col.East.Brem)
 West.Bremer_combined= round(Tot.mort_combined*prop.col.West.Brem)
@@ -61,7 +61,8 @@ names(obs_annual_mortality)=Management.zones
 obs_annual_mortality2 = c(0, 0, West.Bremer_ASL, East.Bremer_ASL)   #only considering ASLs
 names(obs_annual_mortality)=Management.zones
 
-cryptic_scalar = c(1, 1, 1, 1) # proportional increase in mortality due to unobserved drop-outs
+cryptic_scalar = c(1.1, 1.1, 1.1, 1.1) # proportional increase in mortality due to unobserved drop-outs 
+                                # some evidence of unobserved drop outs from Braccini et al 2024
 names(cryptic_scalar)=Management.zones
 
 #combine data

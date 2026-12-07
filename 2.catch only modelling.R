@@ -15,6 +15,9 @@ library(scales)
 library(ggpubr)
 library(doParallel)
 library(rlist)
+library(MASS)
+library(patchwork)
+library(cowplot)
 
 Usr="myb"
 handl_OneDrive=function(x)paste('C:/Users',Usr,'OneDrive - Department of Primary Industries and Regional Development/Matias',x,sep='/')
@@ -649,3 +652,217 @@ Catch.only.species=Catch.only.species_display=Keep.species
 #Execute Catch only function  
 dcatch <- NULL
 fn.source1("Apply_catch only assessments.R")  #~60 mins per species (DBSRA, CMSY & SSS, 1 scenario)
+
+
+
+#---5. Convert MSY to numbers --------------------------------------
+
+#White shark reported size of caught whites, TL in metres (from Steve Taylor)
+Rep.TL=c(5.2,4.88,4.88,4.6,4.5,4.42,4.3,4.27,4.27,4,3.96,3.7,3.66,3.66,3.5,3.5,3.4,3.35,3.05,3.05,3.05,3,3,3,3,3,
+         3,3,3,3,3,3,2.74,2.74,2.7,2.5,2.5,2.5,2.4,2.4,2.29,2.13,2.1,2,2,2,2,1.83,1.8,1.8,1.74,1.6,1.55,1.52,1.5,1.47,
+         1.41,1.37,1.3,1.25,1.22,1.2,1.2,1.2,0.92)*100
+
+#get length comps from onboard observers
+Length.comps=vector('list',N.sp)
+names(Length.comps)=Keep.species
+for(i in 1:N.sp)
+{
+  this.one=capitalize(Keep.species[i])
+  files <- list.files(path = paste(Dat.repository,this.one,sep=""), pattern = "*.csv", full.names = T)
+  file.names <- list.files(path = paste(Dat.repository,this.one,sep=""), pattern = "*.csv", full.names = F)
+  removE <- c(".csv", paste(this.one,"_",sep=''), this.one)
+  file.names <- gsub("^\\.","",str_remove_all(file.names, paste(removE, collapse = "|")))
+  id=grep(paste(c('Size_composition_West','Size_composition_Zone'),collapse='|'),file.names)
+  file.names=file.names[id]
+  files=files[id]
+  getfiles=vector('list',length(files))
+  for(g in 1:length(getfiles)) getfiles[[g]]=read.csv(files[g])
+  Length.comps[[i]]=do.call(rbind,getfiles)%>%
+                      mutate(TL=FL*List.sp[[i]]$a_FL.to.TL+List.sp[[i]]$b_FL.to.TL)%>%
+                      filter(TL<List.sp[[i]]$TLmax)%>%
+                      pull(TL)
+  if(this.one=="White shark") Length.comps[[i]]=c(Length.comps[[i]],Rep.TL)
+}
+
+#get MSY estimates
+MSY.estimates=read.csv(handl_OneDrive(file.path(hndl,'Table 4. Catch.only_catch_vs_MSY_all species.csv')))
+
+
+
+#Run Monte Carlo simulations
+get.numbers.from.MSY=function(n_sim, msy_median, msy_cv, obs_lengths_cm,
+                              log_a_mean, log_a_sd, b_mean, b_sd, rho_ab= -0.97,
+                              draw.correlated.weight=FALSE, binwidth,
+                              TTL.size, AXS.size)
+{
+  set.seed(42)
+  
+  # MSY estimate (tonnes) 
+  msy_sdlog  <- sqrt(log(1 + msy_cv^2))
+  msy_draws_t <- rlnorm(n_sim, meanlog = log(msy_median), sdlog = msy_sdlog)
+  
+  # -------------------------------------------------------------------------
+  # 2. MONTE CARLO SIMULATION
+  # -------------------------------------------------------------------------
+  
+  # Storage vectors
+  mean_weight_kg <- numeric(n_sim)
+  n_msy_draws    <- numeric(n_sim)
+  
+  # Draw L-W parameters across iterations  #do multivariate normal!!!!!   MISSING
+  
+  #Draw from multivariate (not needed, it yields the same pattern)
+  if(draw.correlated.weight)
+  {
+    cov_ab  <- rho_ab * log_a_sd * b_sd
+    lw_vcov <- matrix(c(log_a_sd^2, cov_ab,
+                        cov_ab,     b_sd^2), nrow = 2, byrow = TRUE)
+    lw_draws    <- mvrnorm(n = n_sim, mu = c(log_a_mean, b_mean), Sigma = lw_vcov)
+    log_a_draws <- lw_draws[, 1]
+    b_draws     <- lw_draws[, 2]
+  }else  #not correlated
+  {
+    log_a_draws <- rnorm(n_sim, mean = log_a_mean, sd = log_a_sd)
+    b_draws     <- rnorm(n_sim, mean = b_mean, sd = b_sd)
+  }
+  
+  for (i in seq_len(n_sim))
+  {
+    # 1. Non-parametric bootstrap of the catch length distribution
+    # (Captures sampling uncertainty in your observed catch composition)
+    boot_lengths <- sample(obs_lengths_cm, size = length(obs_lengths_cm), replace = TRUE)
+    
+    # Optional: Add uniform jitter within bin width (+/- 10 cm) if using binned data
+    boot_lengths <- boot_lengths + runif(length(boot_lengths), min = -10, max = 10)
+    
+    # 2. Convert every bootstrapped fish to weight (kg) BEFORE averaging
+    boot_weights_kg <- exp(log_a_draws[i]) * (boot_lengths ^ b_draws[i])
+    
+    # 3. Calculate mean individual weight for this iteration
+    mean_weight_kg[i] <- mean(boot_weights_kg)
+    
+    # 4. Divide MSY (converted from tonnes to kg) by mean individual weight
+    n_msy_draws[i] <- (msy_draws_t[i] * 1000) / mean_weight_kg[i]
+  }
+  
+  # -------------------------------------------------------------------------
+  # 3. SUMMARY OUTPUTS
+  # -------------------------------------------------------------------------
+  
+  q_n <- quantile(n_msy_draws, probs = c(0.025, 0.20, 0.50, 0.80, 0.975))
+  
+  summary_table <- data.frame(
+    Metric = c("MSY (tonnes)", "Mean Individual Weight (kg)", "Sustainable Take (Individuals/yr)"),
+    Median = c(median(msy_draws_t), median(mean_weight_kg), q_n["50%"]),
+    Mean   = c(mean(msy_draws_t), mean(mean_weight_kg), mean(n_msy_draws)),
+    L95    = c(quantile(msy_draws_t, 0.025), quantile(mean_weight_kg, 0.025), q_n["2.5%"]),
+    U95    = c(quantile(msy_draws_t, 0.975), quantile(mean_weight_kg, 0.975), q_n["97.5%"]),
+    L60    = c(quantile(msy_draws_t, 0.20),  quantile(mean_weight_kg, 0.20),  q_n["20%"]),
+    U60    = c(quantile(msy_draws_t, 0.80),  quantile(mean_weight_kg, 0.80),  q_n["80%"])
+  )
+  
+  #Plot distribution of numbers
+  dens <- density(n_msy_draws, from = 0, n = 2048)
+  dens_df <- data.frame(x = dens$x, y = dens$y)
+  dens_95 <- subset(dens_df, x >= q_n["2.5%"] & x <= q_n["97.5%"])
+  dens_60 <- subset(dens_df, x >= q_n["20%"]  & x <= q_n["80%"])
+  x_max <- quantile(n_msy_draws, 0.995)
+  
+  p_msy_num <- ggplot(dens_df, aes(x = x, y = y)) +
+    geom_area(data = dens_95, fill = "grey60", alpha = 0.2) +
+    geom_area(data = dens_60, fill = "grey20", alpha = 0.2) +
+    geom_line(linewidth = 0.7, colour = "black") +
+    geom_vline(xintercept = q_n["50%"], linetype = "dashed", linewidth = 0.9, colour = col.Target) +
+    scale_x_continuous(limits = c(0, x_max), expand = c(0, 0)) +
+    scale_y_continuous(expand = expansion(mult = c(0, 0.05))) +
+    labs(x = "Annual sustainable take (numbers per year)", y = "Density",
+         title = sprintf("Median: %.0f (60%% CI: %.0f–%.0f; 95%% CI: %.0f–%.0f)",
+                         q_n["50%"], q_n["20%"], q_n["80%"], q_n["2.5%"], q_n["97.5%"])) +
+    theme_PA(Ttl.siz=TTL.size,axs.T.siz=AXS.size, axs.t.siz=12) +
+    theme(plot.margin = unit(c(0.5, 0.5, 0.2, 0.2), "cm"),
+          axis.text.y  = element_blank(),
+          axis.ticks.y = element_blank(),
+          plot.title = element_text(hjust = 1))
+  
+  #length.weight
+  LW.pars <- data.frame(a = exp(log_a_draws), b = b_draws)
+  TL.vec  <- seq(min(obs_lengths_cm),max(obs_lengths_cm),by=50)
+  comb_df <- crossing(LW.pars, TL = TL.vec) %>%
+              mutate(Weight = a * (TL ^ b))
+  p.len.wei<- comb_df %>%
+            group_by(TL) %>%
+            summarise(
+              median   = median(Weight),
+              lower.95 = quantile(Weight, 0.025),
+              upper.95 = quantile(Weight, 0.975),
+              lower.60 = quantile(Weight, 0.20),
+              upper.60 = quantile(Weight, 0.80),
+              .groups  = "drop")%>%
+            ggplot( aes(x = TL, y = median)) +
+            geom_ribbon(aes(ymin = lower.95, ymax = upper.95), fill = "grey60", alpha = 0.2) +
+            geom_ribbon(aes(ymin = lower.60, ymax = upper.60), fill = "grey20", alpha = 0.2) +
+            geom_line(linewidth = 0.9, colour = "steelblue") +
+            scale_x_continuous(expand = c(0, 0)) +
+            scale_y_continuous(limits = c(0, NA), expand = expansion(mult = c(0, 0.05))) +
+            labs(x = "Total length (cm)", y = "Weight (kg)", title = "Length-weight") +
+            theme_PA() +
+            theme(plot.title = element_text(hjust = 0.5, size = 10),
+                  plot.margin = unit(c(0.5, 0.5, 0.2, 0.2), "cm"))
+ 
+  #length freq
+  p.size.freq=data.frame(TL=obs_lengths_cm)%>%
+    ggplot(aes(TL))+
+    geom_histogram(binwidth = binwidth, fill='steelblue')+
+    theme_PA()+
+    theme(plot.title = element_text(hjust = 0.5, size = 10),
+          plot.margin = margin(4, 6, 4, 4))+
+    scale_x_continuous(expand = c(0.02, 0.02)) +
+    scale_y_continuous(expand = expansion(mult = c(0, 0.08)))+
+    labs(x = "Total length (cm)", y = "Count", title = "Catch length composition")
+  
+  p_combined <- p_msy_num + 
+                inset_element(p.len.wei, left= 0.58, bottom = 0.59,
+                              right= 0.99, top= 0.99, align_to = "panel")+
+                inset_element(p.size.freq, left= 0.62, bottom = 0.23,
+                              right= 0.98, top= 0.59, align_to = "panel")
+  
+  
+  return(list(p_combined=p_combined, Summary=summary_table))
+  
+}
+Store.MSY.numbers=vector('list',N.sp)
+names(Store.MSY.numbers)=Keep.species
+for(i in 1:N.sp)
+{
+  MSY.estims=MSY.estimates%>%filter(Species==capitalize(Keep.species[i]))
+  msy_median=MSY.estims$MSY_Median
+  SE.log=(log(MSY.estims$MSY_Upper.95) - log(MSY.estims$MSY_Lower.95))/(2*1.96) #lognormal approximation to CV
+  msy_cv=sqrt(exp(SE.log^2)-1)
+    
+  Store.MSY.numbers[[i]]=get.numbers.from.MSY(n_sim = 10000,
+                                               msy_median = msy_median,  
+                                               msy_cv     =msy_cv,  
+                                               obs_lengths_cm=Length.comps[[i]],
+                                               log_a_mean = log(List.sp[[i]]$AwT),  # 'a' for cm -> kg
+                                               log_a_sd   = 0.15,                   # Uncertainty on log(a)
+                                               b_mean     = List.sp[[i]]$BwT,        
+                                               b_sd       = 0.05,                   # Uncertainty on 'b'
+                                               draw.correlated.weight=FALSE,
+                                               binwidth=25,
+                                              TTL.size=11,
+                                              AXS.size=12) 
+  Store.MSY.numbers[[i]]$Summary$Species=capitalize(Keep.species[i])
+  
+}
+       
+
+write.csv(do.call(rbind,map(Store.MSY.numbers, "Summary"))|>
+            relocate(Species)|>
+            mutate(across(where(is.numeric), ~ round(.x, digits = 0))),
+          handl_OneDrive(file.path(hndl,'Table 5. Sustainable take in numbers.csv')),
+          row.names=F)
+
+plot_grid(plotlist= map(Store.MSY.numbers, "p_combined"), ncol= 1, align= "v",
+          hjust=0,labels= capitalize(Keep.species),label_size = 16)
+ggsave(handl_OneDrive(file.path(hndl,'Sustainable take in numbers.tiff')),width = 6,height = 9, dpi = 300, compression = "lzw")
+
