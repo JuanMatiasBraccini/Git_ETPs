@@ -18,6 +18,7 @@ library(rlist)
 library(MASS)
 library(patchwork)
 library(cowplot)
+library(ggrepel)
 
 Usr="myb"
 handl_OneDrive=function(x)paste('C:/Users',Usr,'OneDrive - Department of Primary Industries and Regional Development/Matias',x,sep='/')
@@ -65,7 +66,7 @@ linear.fec="NO"
 future.models=NULL # 'Catch_only' if want to use future projections with average catch
 external.wd=TRUE 
 hndl='Analyses/ETPs/Outputs'
-nsims=1e4    #1e4
+nsims=2e4    #1e4
 nsims.SS=500  #500
 modify.r_k_bounds.for.convergence=TRUE
 CMSY.method="Haddon"
@@ -701,16 +702,11 @@ get.numbers.from.MSY=function(n_sim, msy_median, msy_cv, obs_lengths_cm,
   msy_sdlog  <- sqrt(log(1 + msy_cv^2))
   msy_draws_t <- rlnorm(n_sim, meanlog = log(msy_median), sdlog = msy_sdlog)
   
-  # -------------------------------------------------------------------------
-  # 2. MONTE CARLO SIMULATION
-  # -------------------------------------------------------------------------
   
+  # 2. MONTE CARLO SIMULATION
   # Storage vectors
   mean_weight_kg <- numeric(n_sim)
   n_msy_draws    <- numeric(n_sim)
-  
-  # Draw L-W parameters across iterations  #do multivariate normal!!!!!   MISSING
-  
   #Draw from multivariate (not needed, it yields the same pattern)
   if(draw.correlated.weight)
   {
@@ -725,7 +721,6 @@ get.numbers.from.MSY=function(n_sim, msy_median, msy_cv, obs_lengths_cm,
     log_a_draws <- rnorm(n_sim, mean = log_a_mean, sd = log_a_sd)
     b_draws     <- rnorm(n_sim, mean = b_mean, sd = b_sd)
   }
-  
   for (i in seq_len(n_sim))
   {
     # 1. Non-parametric bootstrap of the catch length distribution
@@ -745,12 +740,8 @@ get.numbers.from.MSY=function(n_sim, msy_median, msy_cv, obs_lengths_cm,
     n_msy_draws[i] <- (msy_draws_t[i] * 1000) / mean_weight_kg[i]
   }
   
-  # -------------------------------------------------------------------------
-  # 3. SUMMARY OUTPUTS
-  # -------------------------------------------------------------------------
-  
+    # 3. SUMMARY OUTPUTS
   q_n <- quantile(n_msy_draws, probs = c(0.025, 0.20, 0.50, 0.80, 0.975))
-  
   summary_table <- data.frame(
     Metric = c("MSY (tonnes)", "Mean Individual Weight (kg)", "Sustainable Take (Individuals/yr)"),
     Median = c(median(msy_draws_t), median(mean_weight_kg), q_n["50%"]),
@@ -758,8 +749,7 @@ get.numbers.from.MSY=function(n_sim, msy_median, msy_cv, obs_lengths_cm,
     L95    = c(quantile(msy_draws_t, 0.025), quantile(mean_weight_kg, 0.025), q_n["2.5%"]),
     U95    = c(quantile(msy_draws_t, 0.975), quantile(mean_weight_kg, 0.975), q_n["97.5%"]),
     L60    = c(quantile(msy_draws_t, 0.20),  quantile(mean_weight_kg, 0.20),  q_n["20%"]),
-    U60    = c(quantile(msy_draws_t, 0.80),  quantile(mean_weight_kg, 0.80),  q_n["80%"])
-  )
+    U60    = c(quantile(msy_draws_t, 0.80),  quantile(mean_weight_kg, 0.80),  q_n["80%"]))
   
   #Plot distribution of numbers
   dens <- density(n_msy_draws, from = 0, n = 2048)
@@ -767,12 +757,16 @@ get.numbers.from.MSY=function(n_sim, msy_median, msy_cv, obs_lengths_cm,
   dens_95 <- subset(dens_df, x >= q_n["2.5%"] & x <= q_n["97.5%"])
   dens_60 <- subset(dens_df, x >= q_n["20%"]  & x <= q_n["80%"])
   x_max <- quantile(n_msy_draws, 0.995)
-  
+  N.tar=q_n["50%"]*COM.target
+  N.thr=q_n["50%"]*COM.threshold
+  N.lim=q_n["50%"]*COM.limit
   p_msy_num <- ggplot(dens_df, aes(x = x, y = y)) +
     geom_area(data = dens_95, fill = "grey60", alpha = 0.2) +
     geom_area(data = dens_60, fill = "grey20", alpha = 0.2) +
     geom_line(linewidth = 0.7, colour = "black") +
-    geom_vline(xintercept = q_n["50%"], linetype = "dashed", linewidth = 0.9, colour = col.Target) +
+    geom_vline(xintercept = N.tar, linetype = "dashed", linewidth = 0.9, colour = col.Target) +
+    geom_vline(xintercept = N.thr, linetype = "dashed", linewidth = 0.9, colour = col.Threshold) + 
+    geom_vline(xintercept = N.lim, linetype = "dashed", linewidth = 0.9, colour = col.Limit) +
     scale_x_continuous(limits = c(0, x_max), expand = c(0, 0)) +
     scale_y_continuous(expand = expansion(mult = c(0, 0.05))) +
     labs(x = "Annual sustainable take (numbers per year)", y = "Density",
@@ -782,12 +776,14 @@ get.numbers.from.MSY=function(n_sim, msy_median, msy_cv, obs_lengths_cm,
     theme(plot.margin = unit(c(0.5, 0.5, 0.2, 0.2), "cm"),
           axis.text.y  = element_blank(),
           axis.ticks.y = element_blank(),
-          plot.title = element_text(hjust = 1))
+          plot.title = element_text(hjust = 1))+
+    geom_text_repel(data=data.frame(y=rep(0,3),x=c(N.tar,N.thr,N.lim)),aes(x,y,label=round(x)),
+                    box.padding=1, min.segment.length=1)   
   
   #length.weight
   LW.pars <- data.frame(a = exp(log_a_draws), b = b_draws)
   TL.vec  <- seq(min(obs_lengths_cm),max(obs_lengths_cm),by=50)
-  comb_df <- crossing(LW.pars, TL = TL.vec) %>%
+  comb_df <- tidyr::crossing(LW.pars, TL = TL.vec) %>%
               mutate(Weight = a * (TL ^ b))
   p.len.wei<- comb_df %>%
             group_by(TL) %>%
@@ -866,3 +862,43 @@ plot_grid(plotlist= map(Store.MSY.numbers, "p_combined"), ncol= 1, align= "v",
           hjust=0,labels= capitalize(Keep.species),label_size = 16)
 ggsave(handl_OneDrive(file.path(hndl,'Sustainable take in numbers.tiff')),width = 6,height = 9, dpi = 300, compression = "lzw")
 
+
+#---6. Self-reported interactions --------------------------------------
+Total.effort=read.csv(handl_OneDrive('Analyses/Data_outs/Annual.total.eff.hours.csv'))
+
+Reported.ETPS=read.csv(handl_OneDrive('Analyses/Catch and effort/State of fisheries/2024-25/3.Table2.TEPS.csv'))
+Reported.ETPS=Reported.ETPS|>
+  filter(Species%in%c('Greynurse shark','White shark',"Australian Sea lion"))|>
+  mutate(Species=case_when(Species=='Greynurse shark'~'Grey nurse shark',
+                           Species=='Australian Sea lion'~'Australian sea lion',
+                           TRUE~Species))%>%
+  gather(Year,N,-c(SpeciesCode,Species))%>%
+  mutate(Condition=sub("^[^.]*\\.[^.]*\\.", "", Year),
+         Year=as.numeric(substr(gsub("^X|\\.[^.]*$", "", Year),1,4)))
+  
+p_reported=Reported.ETPS%>%
+            ggplot(aes(Year,N,color=Condition))+
+            geom_point(size=2.5)+
+            facet_wrap(~Species, ncol=1, scales='free_y')+
+            xlab('Financial year')+ylab('Reported number of interactions')+
+            theme_PA()+ylim(0,NA)+
+            theme(legend.position = 'top')+
+              labs(color = "Release condition")
+p_eff=Total.effort%>%
+        mutate(Year=as.numeric(substr(FINYEAR,1,4)))%>%
+        filter(Year<=max(Reported.ETPS$Year))%>%
+        ggplot(aes(Year,Total))+
+        annotate("rect",
+                 xmin = min(Reported.ETPS$Year), xmax = max(Reported.ETPS$Year),
+                 ymin = -Inf, ymax = Inf,
+                 fill = "grey85", alpha = 0.5) +
+        geom_line(linetype = 'dotted',color='steelblue')+
+        geom_point(size=1.1,color='steelblue')+
+        xlab('Financial year')+ylab('km.gn.hours')+
+        theme_PA(Ttl.siz=13,axs.t.siz=8,axs.T.siz=12)+ylim(0,NA)+labs(title = 'Fishing effort')
+
+p_reported + 
+  inset_element(p_eff, left= 0.5, bottom = 0.7,
+                right= 0.99, top= 0.98, align_to = "panel")  
+
+ggsave(handl_OneDrive(file.path(hndl,'Reported number of interactions.tiff')),width = 6,height = 9, dpi = 300, compression = "lzw")

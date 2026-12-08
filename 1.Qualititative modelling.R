@@ -104,22 +104,28 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
   nodes <- data.frame(name = unique(c(display.mat$From, display.mat$To)))
   net <- graph_from_data_frame(d = edges1, vertices = nodes, directed = TRUE)
   set.seed(42) 
-  p_network <- ggraph(net, layout = "circle") + 
+  p_network <- net|>
+    ggraph(layout = "circle") + 
     geom_edge_fan(aes(color = Effect, edge_linetype = Effect, filter = from != to),
-                  arrow = arrow(length = unit(3.5, "mm"), type = "closed"),
-                  start_cap = circle(10, "mm"),end_cap = circle(10, "mm"),strength = 0.8,edge_width = 1) +
-    geom_edge_loop(aes(color = Effect, edge_linetype = Effect, filter = from == to),
-                   arrow = arrow(length = unit(3, "mm"), type = "closed"),
-                   start_cap = circle(10, "mm"), end_cap = circle(10, "mm"),edge_width = 0.8,alpha = 0.7) +
-    geom_node_point(size = 24, color = "grey20", fill = "steelblue",alpha=0.25, shape = 21, stroke = 1.2) +
-    geom_node_text(aes(label = stringr::str_wrap(name, width = 10)),size = 3.2,
-                   fontface = "bold",lineheight = 0.9) +
+                  arrow = arrow(length = unit(2.5, "mm"), type = "closed"),
+                  start_cap = circle(10, "mm"), end_cap = circle(10, "mm"),
+                  strength = 0.8, edge_width = 1) +
+    geom_edge_loop(aes(color = Effect, edge_linetype = Effect, filter = from == to,
+                       direction = (from - 1) * 360 / max(from, to),
+                       strength = 0.65, span = 100),
+                   arrow = arrow(length = unit(2, "mm"), type = "closed"),
+                   start_cap = circle(10, "mm"), end_cap = circle(10, "mm"),
+                   edge_width = 0.8, alpha = 0.7) +
+    geom_node_point(size = 24, color = "grey20", fill = "steelblue", alpha = 0.25, shape = 21, stroke = 1.2) +
+    geom_node_text(aes(label = stringr::str_wrap(name, width = 10)), size = 3.2,
+                   fontface = "bold", lineheight = 0.9) +
     scale_edge_color_manual(name = "Interaction",
-                            values = c("Positive (+1)" = Increase.col,"Negative (-1)" = Decline.col)) +
+                            values = c("Positive (+1)" = Increase.col, "Negative (-1)" = Decline.col)) +
     scale_edge_linetype_manual(name = "Interaction",
-                               values = c("Positive (+1)" = "solid","Negative (-1)" = "dashed"))+
-    scale_x_continuous(expand = expansion(mult = 0.18)) +
-    scale_y_continuous(expand = expansion(mult = 0.18)) +
+                               values = c("Positive (+1)" = "solid", "Negative (-1)" = "dashed")) +
+    scale_x_continuous(expand = expansion(mult = 0.22)) +
+    scale_y_continuous(expand = expansion(mult = 0.22)) +
+    coord_fixed() +
     theme_void(base_size = 12) +
     theme(legend.position = "bottom",
           legend.title = element_text(face = "bold"))
@@ -432,7 +438,7 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
 }
 
 Full=colnames(my_matrix)[-1]
-Base.mat=subset(Full,!Full%in%c("Humans","Other.mammals","Imports","Footprint"))
+Base.mat=subset(Full,!Full%in%c("Humans","Other.mammals","Footprint"))
 A.W.SF=c("ASL","White.shark","Shark.fisheries")
 
 
@@ -444,7 +450,7 @@ Matrix.scens=data.frame(Scenario=c('S1', 'S2', 'S3', 'S4', 'S5',
                                'ASL net postive',
                                'ASL net postive full'),
                         keep.vars=c(paste(Base.mat,collapse='_'), paste(A.W.SF,collapse='_'), paste(Full,collapse='_'),
-                                    paste(Base.mat,collapse='_'), paste(c(Base.mat,"Imports","Footprint"),collapse='_'),
+                                    paste(Base.mat,collapse='_'), paste(c(Base.mat,"Footprint"),collapse='_'),
                                     paste(Base.mat,collapse='_'),
                                     paste(Base.mat,collapse='_')),
                         Change.magnitude=c(NA, NA, NA, 0, NA,
