@@ -1,5 +1,10 @@
 # Script for modelling ETP interactions in TDGDLF ----------------------------------------------------------------
+#general set up
 # https://share.google/aimode/rurRre1rpcfZCIJ75
+
+# explainers
+# https://share.google/aimode/Fa2eRRBFOTJINRA36
+# https://share.google/aimode/RFrWrXQyBmowdyiop
 
 #Overall interpretation of qualitative modelling community matrix:
 # As 1, 0 and -1 define the direct pairwise interactions between nodes before system-wide feedbacks are calculated,
@@ -10,6 +15,7 @@
 # Standard Loop Analysis: way too simplistic, cannot handle high level of interactions, yields unresolved relations (NAs)
 
 # Header-------------------------------------------------------------------------
+rm(list=ls(all=TRUE))
 library(LoopAnalyst)
 library(FCMapper) #remotes::install_github("cran/FCMapper")
 library(DiagrammeR)
@@ -59,7 +65,7 @@ summarize_impacts <- function(resp_mat, label, Tol=tol)
   )
 }
 fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, Sig.value=0.05,
-                     Decline.col, Increase.col, No.change.col)
+                     Decline.col, Increase.col, No.change.col, show.title=FALSE)
 {
   #1. Community matrix
     #1.1 set up matrix
@@ -336,15 +342,27 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
       scale_fill_manual(values = c("Decline (-)" = Decline.col,
                                    "No Change (0)" = No.change.col,
                                    "Increase (+)" = Increase.col)) +
-      scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100)) +
-      labs(title = stringr::str_wrap(TITL, width = 55),
-           subtitle = "Retaining only matrices that satisfy validation rules",
-           x = NULL,
-           y = "Percentage of Simulations",
-           fill = "Net Direction of Change") +
+      scale_y_continuous(labels = function(x) paste0(abs(x), "%"), limits = c(-100, 100))+
       theme_minimal(base_size = 12) +
       theme(legend.position = "top",
             strip.text = element_text(face = "bold", size = 11))
+    
+    if(show.title)
+    {
+      p_val=p_val+
+        labs(title = stringr::str_wrap(TITL, width = 55),
+             subtitle = "Retaining only matrices that satisfy validation rules",
+             x = NULL,
+             y = "Percentage of Simulations",
+             fill = "Net Direction of Change")
+    }else
+    {
+      p_val=p_val+
+        labs(x = NULL,
+             y = "Percentage of Simulations",
+             fill = "Net Direction of Change")
+    }
+       
     
     #9. Sensitivity analysis: ID interaction leading to ASL recovery 
     # 9.1. Extract ASL outcomes under Close Shark Fishery scenario for validated matrices
@@ -367,7 +385,7 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
     w_mag$ASL_Recovery <- as.integer(asl_closure_resp > tol)
     
     # 9.3. Fit standardized logistic regression to rank all interaction weights driving ASL recovery
-    # Standardizing predictors makes effect sizes directly comparable across all links
+    # note: this identifies which specific interaction strengths drive Australian Sea Lion (ASL) recovery under a fishery closure
     w_scaled <- as.data.frame(scale(w_mag[, edge_labels]))
     w_scaled$ASL_Recovery <- w_mag$ASL_Recovery
     glm_fit <- glm(ASL_Recovery ~ ., data = w_scaled, family = binomial())

@@ -3,7 +3,9 @@
 
 #Missing: 
       # dbca_contemp_pups (currently using Goldsworthy et al 2021 but some colonies are from 1996; 
-#                         ask  DBCA contemporary counts) 
+      #      ask  DBCA contemporary counts) 
+
+rm(list=ls(all=TRUE))
 library(tidyverse)
 library(rnaturalearth)
 library(rnaturalearthdata)
@@ -61,7 +63,10 @@ if(plot.col)
 
 
 # Annual estimated fishery mortalities (from logbooks/observer data)
-# Note: Consider scaling raw observations for cryptic mortality (drop-out)
+  # Current fishing effort
+Total.effort.zone2=read.csv(handl_OneDrive('Analyses/Data_outs/Annual.zone.eff.hours.csv'))
+Current.effort=mean(tail(Total.effort.zone2$Zone2*1000,3))
+  #Total observed bycatch
 McAuley.Simp.2003=data.frame(Region=c(1,2,3),
                              East.lon=c(129,124,119),
                              West.lon=c(124,119,116),
@@ -71,15 +76,19 @@ McAuley.Simp.2003=data.frame(Region=c(1,2,3),
                              Effort.units=rep('km.gn.hours',3),
                              ASL=c(0,1,0),
                              Seal=c(0,1,0))  
-Total.effort.zone2=read.csv(handl_OneDrive('Analyses/Data_outs/Annual.zone.eff.hours.csv'))
-Current.effort=mean(tail(Total.effort.zone2$Zone2*1000,3))
-  #Total observed mortality
-Observed.mortality.rate_combined=with(McAuley.Simp.2003,(sum(ASL)+sum(Seal))/sum(Observed.effort))
-Observed.mortality.rate_ASL=with(McAuley.Simp.2003,(sum(ASL))/sum(Observed.effort))
-Tot.mort_combined=Observed.mortality.rate_combined*Current.effort
-Tot.mort_ASL=Observed.mortality.rate_ASL*Current.effort
-  #Zone observed mortality (split total proportional to number of colonies in each zone)
-km2_West.Brem=581.7
+Observed.bycatch.rate_combined=with(McAuley.Simp.2003,(sum(ASL)+sum(Seal))/sum(Observed.effort))
+Observed.bycatch.rate_ASL=with(McAuley.Simp.2003,(sum(ASL))/sum(Observed.effort))
+
+  #PCM
+ASL.PCM=6/7  #6 of the 7 reported ASL were dead
+  
+  #Total mortality
+Tot.mort_combined=Observed.bycatch.rate_combined*Current.effort*ASL.PCM
+Tot.mort_ASL=Observed.bycatch.rate_ASL*Current.effort*ASL.PCM
+
+  #Zone mortality 
+#note: split total mortality proportional to number of colonies in each zone)
+km2_West.Brem=581.7   #surface area of colonies West.Brem 
 km2_East.Brem=10074.1
 prop.col.West.Brem=km2_West.Brem/(km2_West.Brem+km2_East.Brem)
 prop.col.East.Brem=1-prop.col.West.Brem
@@ -119,17 +128,22 @@ abundance_scenarios <- tibble(abundance_scenario = factor(c("Pessimistic (-20%)"
                               abundance_mult = c(0.80, 1.00, 1.10))
 
 # Biological and management sensitivity grid
-param_grid <- expand_grid(pup_multiplier = c(3.8, 4.3, 4.8),  # Pup-to-total population conversion (Gales et al. (1994), Goldsworthy & Page (2007))
-                          cv = c(0.20, 0.40),                 # Survey uncertainty (Goldsworthy & Page (2007))
-                          r_max = c(0.06, 0.09, 0.12),        # Max net productivity (17.5-mo breeding cycle vs default) (Goldsworthy & Page (2007)).
-                                                                # Wade (1998) established rmax = 0.12 (12% per year) as the standard default maximum net productivity rate for pinnipeds, based on species that breed annually (12-month cycle)
-                                                                # Lower & Mid Bounds (\(0.06, 0.09\)): Because N. cinerea has a unique ~17.5-month supra-annual breeding cycle (roughly two breeding seasons every three years, or \(12 / 17.5 \approx 0.686\) of an annual breeder's reproductive rate), Goldsworthy & Page (2007) and Goldsworthy et al. (2010) highlighted that the standard 0.12 pinniped default overestimates the species' intrinsic recovery capacity. Scaling \(0.12 \times (12 / 17.5)\) yields \(\approx 0.082\), while demographic matrix models for N. cinerea have estimated maximum intrinsic growth rates closer to 0.05–0.06 (and observed regional trends are often flat or negative). Testing 0.06, 0.09, and 0.12 spans empirically constrained slow growth through to the standard pinniped default
-                          f_r = c(0.1, 0.2, 0.5))             # Recovery factor (0.1 = EPBC Endangered standard)
-#• (f_r = 0.1\): Under Wade & Angliss (1997) and Taylor et al. (2003), \(F_r = 0.1\) is the mandatory default recovery factor for Endangered stocks. It ensures that human-caused mortality does not delay recovery time by more than 10% compared to zero mortality. Because N. cinerea is listed as Endangered under Australia's Environment Protection and Biodiversity Conservation Act 1999 (EPBC Act) (see the DCCEEW Recovery Plan), Goldsworthy & Page (2007) and Goldsworthy et al. (2010) applied \(F_r = 0.1\) as the primary conservation benchmark.
-#• (f_r = 0.2\text{ and }0.5\): In Wade (1998) and Taylor et al. (2003), \(F_r = 0.5\) is the standard default for depleted, threatened, or unknown-status stocks (and was Wade's primary "bias trial" benchmark), while \(F_r = 0.2\) represents an intermediate buffer often evaluated in Australian fisheries risk assessments (such as AFMA's Australian Sea Lion Management Strategy) when contrasting strict Endangered recovery targets against less conservative management thresholds.
-#• Wade, P. R., & Angliss, R. P. (1997). Guidelines for Assessing Marine Mammal Stocks: Report of the GAMMS Workshop. NOAA Technical Memorandum NMFS-OPR-12.
-#• Taylor, B. L., Scott, M., Heyning, J. E., & Barlow, J. (2003). Suggested Guidelines for Recovery Factors for Endangered Marine Mammals under the Marine Mammal Protection Act. (Available via NOAA/AEWG).
+r.range=c(0.5/100,1/100,2/100,3/100,4/100,5/100,6/100)  #population increase per year (Goldsworthy et la 2020, Australian sea lion investigations: 2018-19;
+                                                  # max of 6.5% per year in Dangerous Reef (Goldsworthy et al 2007. Assessment of pup production...)
+                              # Wade (1998) established rmax = 0.12 (12% per year) as the standard default maximum net 
+                              # productivity rate for pinnipeds, based on species that breed annually (12-month cycle)
+survey.uncertainty=c(0.20, 0.40)  # Survey uncertainty (Goldsworthy & Page (2007))
+pup_multiplier = c(3.8, 4.3, 4.8)  # Pup-to-total population conversion (Gales et al. (1994), Goldsworthy & Page (2007))
+recover.factor = c(0.1, 0.2, 0.5)  # Recovery factor (0.1 = EPBC Endangered standard)
+  #(f_r = 0.1): Under Wade & Angliss (1997) and Taylor et al. (2003), \(F_r = 0.1\) is the mandatory default recovery factor for Endangered stocks. It ensures that human-caused mortality does not delay recovery time by more than 10% compared to zero mortality. Because N. cinerea is listed as Endangered under Australia's Environment Protection and Biodiversity Conservation Act 1999 (EPBC Act) (see the DCCEEW Recovery Plan), Goldsworthy & Page (2007) and Goldsworthy et al. (2010) applied \(F_r = 0.1\) as the primary conservation benchmark.
+  #(f_r = 0.2 and 0.5): In Wade (1998) and Taylor et al. (2003), \(F_r = 0.5\) is the standard default for depleted, threatened, or unknown-status stocks (and was Wade's primary "bias trial" benchmark), while \(F_r = 0.2\) represents an intermediate buffer often evaluated in Australian fisheries risk assessments (such as AFMA's Australian Sea Lion Management Strategy) when contrasting strict Endangered recovery targets against less conservative management thresholds.
+  # Wade, P. R., & Angliss, R. P. (1997). Guidelines for Assessing Marine Mammal Stocks: Report of the GAMMS Workshop. NOAA Technical Memorandum NMFS-OPR-12.
+  #Taylor, B. L., Scott, M., Heyning, J. E., & Barlow, J. (2003). Suggested Guidelines for Recovery Factors for Endangered Marine Mammals under the Marine Mammal Protection Act. (Available via NOAA/AEWG).
 
+param_grid <- expand_grid(r_max = r.range, 
+                          cv = survey.uncertainty,
+                          pup_multiplier = pup_multiplier,
+                          f_r = recover.factor)             
 
 # 3. PBR with SENSITIVITY ANALYSIS -----------------------------------------
 pbr_results <- zone_inputs %>%
