@@ -245,7 +245,7 @@ fn.plt.pbr=function(d, show.title=FALSE, show.obs.pred.mort=FALSE)
   p=d%>%
     ggplot(aes(x = abundance_scenario, y = pbr, fill = factor(f_r))) +
     geom_boxplot(alpha = 0.75, outlier.size = 1, position = position_dodge(width = 0.8)) +
-    facet_wrap(~ management_zone, scales = "free_y", ncol = NKL) +
+    facet_wrap(~ management_zone, ncol = NKL) +
     scale_fill_manual(name = "Recovery Factor:", values = KL.FR, labels = names(KL.FR))+
     theme_PA() +
     theme(legend.position = "bottom",

@@ -76,15 +76,21 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
   display.mat=mat_from_to
   clean_vars <- gsub(".", " ", vars, fixed = TRUE)
   clean_vars=ifelse(clean_vars=='Rec fishers','Rec. fishing',clean_vars)
+  clean_vars=ifelse(clean_vars=='Attacks','Shark bites',clean_vars)
   dimnames(display.mat) <- list(From = clean_vars, To = clean_vars)
   display.mat <- as.data.frame(as.table(display.mat)) %>%
-    mutate(From = factor(From, levels = rev(clean_vars)),
+    mutate(From=case_when(From=='Attacks'~'Shark bites',
+                          TRUE~From),
+           To=case_when(To=='Attacks'~'Shark bites',
+                        TRUE~To),
+           From = factor(From, levels = rev(clean_vars)),
            To = factor(To, levels = clean_vars),
            Sign = case_when(Freq ==  1 ~ "+",
                             Freq == -1 ~ "−", # True minus sign
                             Freq ==  0 ~ ""),   # Leave 0 blank for visual clarity (or use "0")
            Effect = factor(Freq, levels = c(1, 0, -1), 
                            labels = c("Positive (+1)", "None (0)", "Negative (-1)")))
+    
   #display as tiles
   p_matrix=display.mat%>%
             ggplot(aes(x = To, y = From, fill = Effect)) +
@@ -196,7 +202,10 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
                                        labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
                       Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage))
   
-  p_unvalid=ggplot(plot_df, aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")), 
+  p_unvalid=plot_df%>%
+            mutate(Variable=case_when(Variable=='Attacks'~'Shark bites',
+                   TRUE~Variable))%>% 
+           ggplot(aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")), 
                       y = Plot_Pct, fill = Outcome)) +
             geom_col(width = 0.7, color = "white") +
             geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
@@ -301,7 +310,10 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
                          labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
              Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage))
     
-    p_unval_vs_val=ggplot(plot_df, aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")),
+    p_unval_vs_val=plot_df%>%
+      mutate(Variable=case_when(Variable=='Attacks'~'Shark bites',
+                                TRUE~Variable))%>% 
+      ggplot(aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")),
                                        y = Plot_Pct, fill = Outcome)) +
       geom_col(width = 0.7, color = "white") +
       geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
@@ -333,7 +345,10 @@ fun.Q_press=function(vars, mat_from_to, n.sims, Name, tol, TITL, Min.dev.exp=2, 
                          labels = c("Decline (-)", "No Change (0)", "Increase (+)")),
         Plot_Pct = ifelse(Outcome == "Decline (-)", -Percentage, Percentage))
     
-    p_val=ggplot(plot_df, aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")),
+    p_val=plot_df%>%
+      mutate(Variable=case_when(Variable=='Attacks'~'Shark bites',
+                                TRUE~Variable))%>% 
+      ggplot(aes(x = reorder(Variable, Percentage * (Outcome == "Increase (+)")),
                               y = Plot_Pct, fill = Outcome)) +
       geom_col(width = 0.7, color = "white") +
       geom_hline(yintercept = 0, color = "black", linewidth = 0.6) +
@@ -499,7 +514,6 @@ for(s in 1:length(store))
     my_mat[id.from,id.to]=Magni
     diag(my_mat)=-1
   }
-
   store[[s]]=fun.Q_press(vars = colnames(my_mat),
                          mat_from_to = my_mat,
                          n.sims=N.sims,
@@ -544,7 +558,3 @@ for(s in 1:length(store))
               row.names = F)
   }
 }
-
-
-
-
