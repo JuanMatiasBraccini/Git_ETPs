@@ -877,6 +877,9 @@ Reported.ETPS=Reported.ETPS|>
          Year=as.numeric(substr(gsub("^X|\\.[^.]*$", "", Year),1,4)))
   
 p_reported=Reported.ETPS%>%
+            #group_by(Species,Year)%>%
+            #mutate(Total=sum(N,na.rm=T),
+            #       Total=ifelse(Total==0,NA,Total))%>%
             ggplot(aes(Year,N,color=Condition))+
             geom_point(size=2.5)+
             facet_wrap(~Species, ncol=1, scales='free_y')+
@@ -884,6 +887,7 @@ p_reported=Reported.ETPS%>%
             theme_PA()+ylim(0,NA)+
             theme(legend.position = 'top')+
               labs(color = "Release condition")
+  #geom_point(aes(Year,Total),color=1)
 p_eff=Total.effort%>%
         mutate(Year=as.numeric(substr(FINYEAR,1,4)))%>%
         filter(Year<=max(Reported.ETPS$Year))%>%
